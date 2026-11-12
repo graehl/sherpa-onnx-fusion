@@ -47,3 +47,7 @@ Python scripts are formatted with **black** (default 88-column line
 length).  After editing any Python file, run `python -m black <file>`
 (or leave it to the editor's on-save hook) and keep
 `python -m black --check` clean — do not fight this formatting.
+
+## This fork
+
+This checkout is sherpa-onnx-fusion, a fork that adds LM fusion during the search. Read [FORK.md](FORK.md) first: it says what the fork adds and where its glossary, topics and gaps are.
