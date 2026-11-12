@@ -53,3 +53,7 @@ is allowed and Doxygen is available, run `doxygen Doxyfile` from
   Tests live in `sherpa-onnx/python/tests/`; format Python with Black (88 columns).
 - Follow existing C/C++ formatting, header guards, and copyright headers.
   `./scripts/check_style_cpplint.sh 1` checks uncommitted changes.
+
+## This fork
+
+This checkout is sherpa-onnx-fusion, a fork that adds LM fusion during the search. Read [FORK.md](FORK.md) first: it says what the fork adds and where its glossary, topics and gaps are.
