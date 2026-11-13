@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "sherpa-onnx/csrc/ctc-prefix-search.h"
 #include "sherpa-onnx/csrc/features.h"
 #include "sherpa-onnx/csrc/kaldi-stream-state.h"
 #include "sherpa-onnx/csrc/text-utils.h"
@@ -219,6 +220,14 @@ class OnlineStream::Impl {
     return kaldi_state_;
   }
 
+  void SetCtcPrefixSearch(std::shared_ptr<CtcPrefixSearch> search) {
+    ctc_prefix_search_ = std::move(search);
+  }
+
+  CtcPrefixSearch *GetCtcPrefixSearch() const {
+    return ctc_prefix_search_.get();
+  }
+
  private:
   FeatureExtractor feat_extractor_;
   mutable std::mutex mutex_;
@@ -250,6 +259,7 @@ class OnlineStream::Impl {
   std::unique_ptr<kaldi_decoder::FasterDecoder> faster_decoder_;
   int32_t faster_decoder_processed_frames_ = 0;
   std::shared_ptr<KaldiStreamState> kaldi_state_;
+  std::shared_ptr<CtcPrefixSearch> ctc_prefix_search_;
 };
 
 OnlineStream::OnlineStream(const FeatureExtractorConfig &config /*= {}*/,
@@ -401,6 +411,14 @@ void OnlineStream::SetKaldiStreamState(
 
 std::shared_ptr<KaldiStreamState> OnlineStream::GetKaldiStreamState() const {
   return impl_->GetKaldiStreamState();
+}
+
+void OnlineStream::SetCtcPrefixSearch(std::shared_ptr<CtcPrefixSearch> search) {
+  impl_->SetCtcPrefixSearch(std::move(search));
+}
+
+CtcPrefixSearch *OnlineStream::GetCtcPrefixSearch() const {
+  return impl_->GetCtcPrefixSearch();
 }
 
 std::vector<float> &OnlineStream::GetParaformerFeatCache() {

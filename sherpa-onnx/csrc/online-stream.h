@@ -20,6 +20,8 @@
 
 namespace sherpa_onnx {
 
+class CtcPrefixSearch;
+
 struct TransducerKeywordResult;
 struct KaldiStreamState;
 class OnlineStream {
@@ -131,6 +133,10 @@ class OnlineStream {
   // for streaming kaldi nnet3 (vosk ONNX) models
   void SetKaldiStreamState(std::shared_ptr<KaldiStreamState> state);
   std::shared_ptr<KaldiStreamState> GetKaldiStreamState() const;
+
+  // for the online ctc prefix beam search decoder; null until its first use
+  void SetCtcPrefixSearch(std::shared_ptr<CtcPrefixSearch> search);
+  CtcPrefixSearch *GetCtcPrefixSearch() const;
 
   // for streaming paraformer
   std::vector<float> &GetParaformerFeatCache();
