@@ -17,6 +17,7 @@ set(sources
   circular-buffer.cc
   context-graph.cc
   cpu-limit.cc
+  ctc-prefix-search.cc
   endpoint.cc
   fire-red-vad-model-config.cc
   fire-red-vad-model.cc
@@ -852,6 +853,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     circular-buffer-test.cc
     context-graph-test.cc
     cpu-limit-test.cc
+    ctc-prefix-search-test.cc
     fa-lexicon-test.cc
     forced-aligner-test.cc
     kaldi-decoder-test.cc
