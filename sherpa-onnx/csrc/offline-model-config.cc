@@ -35,6 +35,9 @@ void OfflineModelConfig::Register(ParseOptions *po) {
 
   po->Register("telespeech-ctc", &telespeech_ctc,
                "Path to model.onnx for telespeech ctc");
+  po->Register("litert-dispatch-dir", &litert_dispatch_dir,
+               "Directory of LiteRT's accelerator library, for a .tflite "
+               "model run with --provider=npu");
 
   po->Register("tokens", &tokens, "Path to tokens.txt");
 
@@ -295,6 +298,7 @@ std::string OfflineModelConfig::ToString() const {
   os << "w2v_bert_ctc=" << w2v_bert_ctc.ToString() << ", ";
   os << "kaldi=" << kaldi.ToString() << ", ";
   os << "telespeech_ctc=\"" << telespeech_ctc << "\", ";
+  os << "litert_dispatch_dir=\"" << litert_dispatch_dir << "\", ";
   os << "tokens=\"" << tokens << "\", ";
   os << "num_threads=" << num_threads << ", ";
   os << "debug=" << (debug ? "True" : "False") << ", ";
