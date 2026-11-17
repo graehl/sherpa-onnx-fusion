@@ -220,6 +220,8 @@ export class OfflineModelConfig {
   public kaldi: KaldiModelConfig = new KaldiModelConfig();
   // Where LiteRT finds its accelerator library (.tflite model, provider 'npu')
   public litertDispatchDir: string = '';
+  // 'WINDOW_S:OVERLAP_S:SLACK_S' for a .tflite model's long utterances
+  public litertWindow: string = '';
 }
 
 export class OfflineLMConfig {

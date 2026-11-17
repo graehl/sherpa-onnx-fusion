@@ -605,6 +605,9 @@ type
     { Where LiteRT finds its accelerator library, for a .tflite model run
       with provider 'npu'. }
     LitertDispatchDir: AnsiString;
+    { 'WINDOW_S:OVERLAP_S:SLACK_S': how a .tflite model runs an utterance
+      longer than its window length. Empty: windows of its longest length. }
+    LitertWindow: AnsiString;
     class operator Initialize({$IFDEF FPC}var{$ELSE}out{$ENDIF} Dest: TSherpaOnnxOfflineModelConfig);
     function ToString: AnsiString;
   end;
@@ -1296,6 +1299,7 @@ type
     W2vBertCtc: SherpaOnnxOfflineW2vBertCtcModelConfig;
     Kaldi: SherpaOnnxKaldiModelConfig;
     LitertDispatchDir: PAnsiChar;
+    LitertWindow: PAnsiChar;
   end;
 
   SherpaOnnxOfflineCtcFstDecoderConfig = record
@@ -2545,6 +2549,7 @@ begin
      ', W2vBertCtc := %s' +
      ', Kaldi := %s' +
      ', LitertDispatchDir := %s' +
+     ', LitertWindow := %s' +
      ')',
     [Self.Transducer.ToString, Self.Paraformer.ToString,
      Self.NeMoCtc.ToString, Self.Whisper.ToString, Self.Tdnn.ToString,
@@ -2557,7 +2562,7 @@ begin
      Self.FunAsrNano.ToString, Self.FireRedAsrCtc.ToString,
      Self.Qwen3Asr.ToString, Self.CohereTranscribe.ToString,
      Self.W2vBertCtc.ToString, Self.Kaldi.ToString,
-     Self.LitertDispatchDir
+     Self.LitertDispatchDir, Self.LitertWindow
       ]);
 end;
 
@@ -2684,6 +2689,7 @@ begin
   C.ModelConfig.W2vBertCtc.Model := PAnsiChar(Config.ModelConfig.W2vBertCtc.Model);
   C.ModelConfig.Kaldi.ModelDir := PAnsiChar(Config.ModelConfig.Kaldi.ModelDir);
   C.ModelConfig.LitertDispatchDir := PAnsiChar(Config.ModelConfig.LitertDispatchDir);
+  C.ModelConfig.LitertWindow := PAnsiChar(Config.ModelConfig.LitertWindow);
 
   C.LMConfig.Model := PAnsiChar(Config.LMConfig.Model);
   C.LMConfig.Scale := Config.LMConfig.Scale;

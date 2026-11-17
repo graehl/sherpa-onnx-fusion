@@ -353,6 +353,7 @@ JSObject _buildModelConfig(OfflineModelConfig model) {
   jsModel['bpeVocab'] = model.bpeVocab.toJS;
   jsModel['telespeechCtc'] = model.telespeechCtc.toJS;
   jsModel['litertDispatchDir'] = model.litertDispatchDir.toJS;
+  jsModel['litertWindow'] = model.litertWindow.toJS;
 
   return jsModel;
 }

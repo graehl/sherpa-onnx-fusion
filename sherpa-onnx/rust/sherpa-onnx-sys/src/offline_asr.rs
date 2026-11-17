@@ -204,6 +204,7 @@ pub struct OfflineModelConfig {
     pub w2v_bert_ctc: OfflineW2vBertCtcModelConfig,
     pub kaldi: KaldiModelConfig,
     pub litert_dispatch_dir: *const c_char,
+    pub litert_window: *const c_char,
 }
 
 #[repr(C)]

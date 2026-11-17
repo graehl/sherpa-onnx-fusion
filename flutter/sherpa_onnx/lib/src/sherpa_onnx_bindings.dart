@@ -591,6 +591,7 @@ final class SherpaOnnxOfflineModelConfig extends Struct {
   external SherpaOnnxKaldiModelConfig kaldi;
 
   external Pointer<Utf8> litertDispatchDir;
+  external Pointer<Utf8> litertWindow;
 }
 
 final class SherpaOnnxOfflineRecognizerConfig extends Struct {

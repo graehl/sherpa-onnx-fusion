@@ -739,7 +739,8 @@ public func sherpaOnnxOfflineModelConfig(
   w2vBertCtc: SherpaOnnxOfflineW2vBertCtcModelConfig =
     sherpaOnnxOfflineW2vBertCtcModelConfig(),
   kaldi: SherpaOnnxKaldiModelConfig = sherpaOnnxKaldiModelConfig(),
-  litertDispatchDir: String = ""
+  litertDispatchDir: String = "",
+  litertWindow: String = ""
 ) -> SherpaOnnxOfflineModelConfig {
   return SherpaOnnxOfflineModelConfig(
     transducer: transducer,
@@ -770,7 +771,8 @@ public func sherpaOnnxOfflineModelConfig(
     cohere_transcribe: cohereTranscribe,
     w2v_bert_ctc: w2vBertCtc,
     kaldi: kaldi,
-    litert_dispatch_dir: toCPointer(litertDispatchDir)
+    litert_dispatch_dir: toCPointer(litertDispatchDir),
+    litert_window: toCPointer(litertWindow)
   )
 }
 
