@@ -11,6 +11,7 @@
 #include "sherpa-onnx/python/csrc/endpoint.h"
 #include "sherpa-onnx/python/csrc/features.h"
 #include "sherpa-onnx/python/csrc/forced-aligner.h"
+#include "sherpa-onnx/python/csrc/fusion-config.h"
 #include "sherpa-onnx/python/csrc/homophone-replacer.h"
 #include "sherpa-onnx/python/csrc/kaldi-model-config.h"
 #include "sherpa-onnx/python/csrc/keyword-spotter.h"
@@ -61,6 +62,7 @@ PYBIND11_MODULE(_sherpa_onnx, m) {
   PybindOfflinePunctuation(&m);
   PybindOnlinePunctuation(&m);
   PybindHomophoneReplacer(&m);
+  PybindFusionConfig(&m);
 
   PybindFeatures(&m);
   PybindOnlineCtcFstDecoderConfig(&m);
