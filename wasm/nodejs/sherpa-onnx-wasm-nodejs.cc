@@ -38,6 +38,10 @@ static_assert(sizeof(SherpaOnnxForcedAlignerConfig) == 2 * 4 + 5 * 4 + 4, "");
 static_assert(sizeof(SherpaOnnxForcedAlignmentInterval) == 3 * 4, "");
 static_assert(sizeof(SherpaOnnxForcedAlignmentTier) == 3 * 4, "");
 static_assert(sizeof(SherpaOnnxForcedAlignmentResult) == 4 * 4, "");
+static_assert(sizeof(SherpaOnnxOfflineEncoderWindowConfig) == 6 * 4, "");
+static_assert(sizeof(SherpaOnnxOfflineEncoderConfig) ==
+                  sizeof(SherpaOnnxOfflineEncoderWindowConfig) + 2 * 4,
+              "");
 
 static_assert(sizeof(SherpaOnnxOfflineModelConfig) ==
                   sizeof(SherpaOnnxOfflineTransducerModelConfig) +
@@ -59,7 +63,8 @@ static_assert(sizeof(SherpaOnnxOfflineModelConfig) ==
                       sizeof(SherpaOnnxOfflineQwen3ASRModelConfig) +
                       sizeof(SherpaOnnxOfflineCohereTranscribeModelConfig) +
                       sizeof(SherpaOnnxOfflineW2vBertCtcModelConfig) +
-                      sizeof(SherpaOnnxKaldiModelConfig) + 2 * 4,
+                      sizeof(SherpaOnnxKaldiModelConfig) + 2 * 4 +
+                          sizeof(SherpaOnnxOfflineEncoderConfig),
 
               "");
 static_assert(sizeof(SherpaOnnxFeatureConfig) == 2 * 4, "");
