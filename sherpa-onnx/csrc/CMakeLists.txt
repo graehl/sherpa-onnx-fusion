@@ -19,6 +19,7 @@ set(sources
   cpu-limit.cc
   ctc-inflight-decoder.cc
   ctc-prefix-search.cc
+  encoder-output.cc
   endpoint.cc
   fire-red-vad-model-config.cc
   fire-red-vad-model.cc
