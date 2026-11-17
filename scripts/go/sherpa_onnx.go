@@ -737,6 +737,11 @@ type OfflineModelConfig struct {
 	ModelingUnit  string // Optional. cjkchar, bpe, cjkchar+bpe
 	BpeVocab      string // Optional.
 	TeleSpeechCtc string // Optional.
+
+	// Where LiteRT finds its accelerator library, used with a .tflite model
+	// and provider npu; for a Pixel, the directory holding
+	// libLiteRtDispatch_GoogleTensor.so.
+	LitertDispatchDir string
 }
 
 // Configuration for the offline/non-streaming recognizer.
@@ -890,6 +895,8 @@ func newCOfflineRecognizerConfig(config *OfflineRecognizerConfig) *C.struct_Sher
 
 	c.model_config.telespeech_ctc = C.CString(config.ModelConfig.TeleSpeechCtc)
 
+	c.model_config.litert_dispatch_dir = C.CString(config.ModelConfig.LitertDispatchDir)
+
 	c.lm_config.model = C.CString(config.LmConfig.Model)
 	c.lm_config.scale = C.float(config.LmConfig.Scale)
 
@@ -969,6 +976,7 @@ func freeCOfflineRecognizerConfig(c *C.struct_SherpaOnnxOfflineRecognizerConfig)
 		&c.model_config.modeling_unit,
 		&c.model_config.bpe_vocab,
 		&c.model_config.telespeech_ctc,
+		&c.model_config.litert_dispatch_dir,
 		&c.lm_config.model,
 		&c.decoding_method,
 		&c.hotwords_file,

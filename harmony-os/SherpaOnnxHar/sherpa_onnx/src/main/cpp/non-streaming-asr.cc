@@ -410,6 +410,7 @@ static SherpaOnnxOfflineModelConfig GetOfflineModelConfig(Napi::Object obj) {
   SHERPA_ONNX_ASSIGN_ATTR_STR(modeling_unit, modelingUnit);
   SHERPA_ONNX_ASSIGN_ATTR_STR(bpe_vocab, bpeVocab);
   SHERPA_ONNX_ASSIGN_ATTR_STR(telespeech_ctc, teleSpeechCtc);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(litert_dispatch_dir, litertDispatchDir);
 
   return c;
 }
@@ -539,6 +540,7 @@ static void FreeConfig(const SherpaOnnxOfflineRecognizerConfig &c) {
   SHERPA_ONNX_DELETE_C_STR(c.model_config.modeling_unit);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.bpe_vocab);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.telespeech_ctc);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.litert_dispatch_dir);
 
   SHERPA_ONNX_DELETE_C_STR(c.lm_config.model);
 

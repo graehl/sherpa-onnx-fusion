@@ -517,6 +517,10 @@ pub struct OfflineModelConfig {
     pub modeling_unit: Option<String>,
     pub bpe_vocab: Option<String>,
     pub telespeech_ctc: Option<String>,
+    /// Where LiteRT finds its accelerator library, used with a .tflite model
+    /// and provider `npu`; for a Pixel, the directory holding
+    /// `libLiteRtDispatch_GoogleTensor.so`.
+    pub litert_dispatch_dir: Option<String>,
 }
 
 impl OfflineModelConfig {
@@ -588,6 +592,7 @@ impl OfflineModelConfig {
             modeling_unit: to_c_ptr(&self.modeling_unit, cstrings),
             bpe_vocab: to_c_ptr(&self.bpe_vocab, cstrings),
             telespeech_ctc: to_c_ptr(&self.telespeech_ctc, cstrings),
+            litert_dispatch_dir: to_c_ptr(&self.litert_dispatch_dir, cstrings),
         }
     }
 }

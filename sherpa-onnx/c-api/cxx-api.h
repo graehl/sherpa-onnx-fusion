@@ -747,6 +747,9 @@ struct OfflineModelConfig {
   OfflineCohereTranscribeModelConfig cohere_transcribe;
   /** w2v-BERT 2.0 CTC configuration. */
   OfflineW2vBertCtcModelConfig w2v_bert_ctc;
+  /** Where LiteRT finds its accelerator library, for a .tflite model run
+   * with provider `"npu"`. */
+  std::string litert_dispatch_dir;
 };
 
 /** @brief Optional language-model rescoring configuration for offline ASR. */

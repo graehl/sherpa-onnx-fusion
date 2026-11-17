@@ -30,6 +30,9 @@ public class OfflineModelConfig {
     private final String modelType;
     private final String modelingUnit;
     private final String bpeVocab;
+    // Where LiteRT finds its accelerator library, for a .tflite model run
+    // with provider "npu".
+    private final String litertDispatchDir;
 
     private OfflineModelConfig(Builder builder) {
         this.transducer = builder.transducer;
@@ -58,6 +61,7 @@ public class OfflineModelConfig {
         this.modelType = builder.modelType;
         this.modelingUnit = builder.modelingUnit;
         this.bpeVocab = builder.bpeVocab;
+        this.litertDispatchDir = builder.litertDispatchDir;
     }
 
     public static Builder builder() {
@@ -168,6 +172,10 @@ public class OfflineModelConfig {
         return teleSpeech;
     }
 
+    public String getLitertDispatchDir() {
+        return litertDispatchDir;
+    }
+
     public static class Builder {
         private OfflineParaformerModelConfig paraformer = OfflineParaformerModelConfig.builder().build();
         private OfflineTransducerModelConfig transducer = OfflineTransducerModelConfig.builder().build();
@@ -196,6 +204,7 @@ public class OfflineModelConfig {
         private String modelType = "";
         private String modelingUnit = "cjkchar";
         private String bpeVocab = "";
+        private String litertDispatchDir = "";
 
         public OfflineModelConfig build() {
             return new OfflineModelConfig(this);
@@ -328,6 +337,11 @@ public class OfflineModelConfig {
 
         public Builder setBpeVocab(String bpeVocab) {
             this.bpeVocab = bpeVocab;
+            return this;
+        }
+
+        public Builder setLitertDispatchDir(String litertDispatchDir) {
+            this.litertDispatchDir = litertDispatchDir;
             return this;
         }
     }

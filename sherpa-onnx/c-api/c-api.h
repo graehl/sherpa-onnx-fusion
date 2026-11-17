@@ -1227,6 +1227,12 @@ typedef struct SherpaOnnxOfflineModelConfig {
   SherpaOnnxOfflineCohereTranscribeModelConfig cohere_transcribe;
   /** w2v-BERT 2.0 CTC configuration. */
   SherpaOnnxOfflineW2vBertCtcModelConfig w2v_bert_ctc;
+  /**
+   * Where LiteRT finds its accelerator library, used with a .tflite model
+   * and provider "npu"; for a Pixel, the directory holding
+   * libLiteRtDispatch_GoogleTensor.so.
+   */
+  const char *litert_dispatch_dir;
 } SherpaOnnxOfflineModelConfig;
 
 /**

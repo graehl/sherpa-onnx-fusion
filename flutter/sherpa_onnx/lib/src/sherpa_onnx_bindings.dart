@@ -584,6 +584,8 @@ final class SherpaOnnxOfflineModelConfig extends Struct {
   external SherpaOnnxOfflineQwen3AsrModelConfig qwen3Asr;
   external SherpaOnnxOfflineCohereTranscribeModelConfig cohereTranscribe;
   external SherpaOnnxOfflineW2vBertCtcModelConfig w2vBertCtc;
+
+  external Pointer<Utf8> litertDispatchDir;
 }
 
 final class SherpaOnnxOfflineRecognizerConfig extends Struct {

@@ -595,6 +595,9 @@ type
     Qwen3Asr: TSherpaOnnxOfflineQwen3ASRModelConfig;
     CohereTranscribe: TSherpaOnnxOfflineCohereTranscribeModelConfig;
     W2vBertCtc: TSherpaOnnxOfflineW2vBertCtcModelConfig;
+    { Where LiteRT finds its accelerator library, for a .tflite model run
+      with provider 'npu'. }
+    LitertDispatchDir: AnsiString;
     class operator Initialize({$IFDEF FPC}var{$ELSE}out{$ENDIF} Dest: TSherpaOnnxOfflineModelConfig);
     function ToString: AnsiString;
   end;
@@ -1277,6 +1280,7 @@ type
     Qwen3Asr: SherpaOnnxOfflineQwen3ASRModelConfig;
     CohereTranscribe: SherpaOnnxOfflineCohereTranscribeModelConfig;
     W2vBertCtc: SherpaOnnxOfflineW2vBertCtcModelConfig;
+    LitertDispatchDir: PAnsiChar;
   end;
 
   SherpaOnnxOfflineCtcFstDecoderConfig = record
@@ -2514,6 +2518,7 @@ begin
      ', Qwen3Asr := %s' +
      ', CohereTranscribe := %s' +
      ', W2vBertCtc := %s' +
+     ', LitertDispatchDir := %s' +
      ')',
     [Self.Transducer.ToString, Self.Paraformer.ToString,
      Self.NeMoCtc.ToString, Self.Whisper.ToString, Self.Tdnn.ToString,
@@ -2525,7 +2530,7 @@ begin
      Self.Omnilingual.ToString, Self.MedAsr.ToString,
      Self.FunAsrNano.ToString, Self.FireRedAsrCtc.ToString,
      Self.Qwen3Asr.ToString, Self.CohereTranscribe.ToString,
-     Self.W2vBertCtc.ToString
+     Self.W2vBertCtc.ToString, Self.LitertDispatchDir
       ]);
 end;
 
@@ -2650,6 +2655,7 @@ begin
   C.ModelConfig.CohereTranscribe.UseItn := Ord(Config.ModelConfig.CohereTranscribe.UseItn);
 
   C.ModelConfig.W2vBertCtc.Model := PAnsiChar(Config.ModelConfig.W2vBertCtc.Model);
+  C.ModelConfig.LitertDispatchDir := PAnsiChar(Config.ModelConfig.LitertDispatchDir);
 
   C.LMConfig.Model := PAnsiChar(Config.LMConfig.Model);
   C.LMConfig.Scale := Config.LMConfig.Scale;

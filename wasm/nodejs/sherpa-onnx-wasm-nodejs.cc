@@ -57,7 +57,7 @@ static_assert(sizeof(SherpaOnnxOfflineModelConfig) ==
                       sizeof(SherpaOnnxOfflineFireRedAsrCtcModelConfig) +
                       sizeof(SherpaOnnxOfflineQwen3ASRModelConfig) +
                       sizeof(SherpaOnnxOfflineCohereTranscribeModelConfig) +
-                      sizeof(SherpaOnnxOfflineW2vBertCtcModelConfig),
+                      sizeof(SherpaOnnxOfflineW2vBertCtcModelConfig) + 1 * 4,
 
               "");
 static_assert(sizeof(SherpaOnnxFeatureConfig) == 2 * 4, "");
