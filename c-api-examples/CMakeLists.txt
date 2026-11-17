@@ -127,6 +127,8 @@ target_link_libraries(nemo-ctc-c-api sherpa-onnx-c-api)
 
 add_executable(streaming-nemo-ctc-c-api streaming-nemo-ctc-c-api.c)
 target_link_libraries(streaming-nemo-ctc-c-api sherpa-onnx-c-api)
+add_executable(prefix-beam-search-lm-c-api prefix-beam-search-lm-c-api.c)
+target_link_libraries(prefix-beam-search-lm-c-api sherpa-onnx-c-api)
 
 add_executable(sense-voice-c-api sense-voice-c-api.c)
 target_link_libraries(sense-voice-c-api sherpa-onnx-c-api)
