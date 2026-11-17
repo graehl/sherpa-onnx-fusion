@@ -586,6 +586,7 @@ final class SherpaOnnxOfflineModelConfig extends Struct {
   external SherpaOnnxOfflineW2vBertCtcModelConfig w2vBertCtc;
 
   external Pointer<Utf8> litertDispatchDir;
+  external Pointer<Utf8> litertWindow;
 }
 
 final class SherpaOnnxOfflineRecognizerConfig extends Struct {
