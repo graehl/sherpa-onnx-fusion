@@ -23,6 +23,14 @@ struct VadModelConfig {
   // true to show debug information when loading models
   bool debug = false;
 
+  // Segment edge context, in seconds: recorded audio kept before a segment's
+  // detected start and after its detected end, beyond the detector's own
+  // two windows of lead. A recognizer can lose the first or last word of a
+  // segment cut at the detected boundary. trail_context is limited to the
+  // model's min_silence_duration, the audio seen when a segment closes.
+  float lead_context = 0;
+  float trail_context = 0;
+
   VadModelConfig() = default;
 
   VadModelConfig(const SileroVadModelConfig &silero_vad,

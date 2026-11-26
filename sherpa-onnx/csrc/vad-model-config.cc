@@ -29,6 +29,15 @@ void VadModelConfig::Register(ParseOptions *po) {
 
   po->Register("vad-debug", &debug,
                "true to display debug information when loading vad models");
+
+  po->Register("vad-lead-context", &lead_context,
+               "--vad-lead-context: seconds of recorded audio to keep before "
+               "each segment's detected start, beyond the detector's default");
+
+  po->Register("vad-trail-context", &trail_context,
+               "--vad-trail-context: seconds of recorded audio to keep after "
+               "each segment's detected end, at most the model's "
+               "min-silence-duration");
 }
 
 // Provider/model-format consistency checks shared by Validate() and
@@ -111,7 +120,9 @@ std::string VadModelConfig::ToString() const {
   os << "sample_rate=" << sample_rate << ", ";
   os << "num_threads=" << num_threads << ", ";
   os << "provider=\"" << provider << "\", ";
-  os << "debug=" << (debug ? "True" : "False") << ")";
+  os << "debug=" << (debug ? "True" : "False") << ", ";
+  os << "lead_context=" << lead_context << ", ";
+  os << "trail_context=" << trail_context << ")";
 
   return os.str();
 }
