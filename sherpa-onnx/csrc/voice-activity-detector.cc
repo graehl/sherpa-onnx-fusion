@@ -94,9 +94,7 @@ class VoiceActivityDetector::Impl {
     if (is_speech) {
       if (start_ == -1) {
         // beginning of speech
-        start_ = std::max(buffer_.Tail() - 2 * model_->WindowSize() -
-                              model_->MinSpeechDurationSamples(),
-                          buffer_.Head());
+        start_ = std::max(buffer_.Tail() - LeadSamples(), buffer_.Head());
         cur_segment_.start = start_;
       }
       int64_t num_samples = buffer_.Tail() - start_ - 1;
@@ -111,7 +109,10 @@ class VoiceActivityDetector::Impl {
 
       if (start_ != -1 && buffer_.Size()) {
         // end of speech, save the speech segment
-        int64_t end = buffer_.Tail() - model_->MinSilenceDurationSamples();
+        int64_t min_silence = model_->MinSilenceDurationSamples();
+        int64_t end =
+            buffer_.Tail() - min_silence +
+            std::min(min_silence, ContextSamples(config_.trail_context));
 
         // end - start_ is bounded by the buffer size, so it fits in int32_t.
         std::vector<float> s =
@@ -127,8 +128,7 @@ class VoiceActivityDetector::Impl {
       }
 
       if (start_ == -1) {
-        int64_t end = buffer_.Tail() - 2 * model_->WindowSize() -
-                      model_->MinSpeechDurationSamples();
+        int64_t end = buffer_.Tail() - LeadSamples();
         int32_t n =
             static_cast<int32_t>(std::max<int64_t>(0, end - buffer_.Head()));
         if (n > 0) {
@@ -211,6 +211,17 @@ class VoiceActivityDetector::Impl {
   const VadModelConfig &GetConfig() const { return config_; }
 
  private:
+  int64_t ContextSamples(float seconds) const {
+    return static_cast<int64_t>(std::max(0.0f, seconds) * config_.sample_rate);
+  }
+
+  // Audio before the window that triggered speech that belongs to a segment:
+  // the speech that armed the detector, two windows, and the lead context.
+  int64_t LeadSamples() const {
+    return 2 * model_->WindowSize() + model_->MinSpeechDurationSamples() +
+           ContextSamples(config_.lead_context);
+  }
+
   void Init() {
     if (!config_.silero_vad.model.empty()) {
       max_utterance_length_ =
