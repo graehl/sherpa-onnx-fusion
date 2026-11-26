@@ -129,6 +129,20 @@ and TDT, § Matching the existing decoders).
   whose `batching_supported` metadata says whether they batch
   ([bulk decoding](topics/bulk-decoding.md)).
 
+### Voice-activity segments
+
+- `--vad-lead-context` and `--vad-trail-context` (seconds, default 0)
+  keep more recorded audio before each segment's detected start and after
+  its detected end. By default a segment starts two detector windows
+  (64 ms) before the speech that triggered it and ends where the closing
+  silence begins, and a recognizer can lose the first or last word of a
+  segment cut that close. The trail is limited to the detector's
+  `min-silence-duration`. C++ and the command-line programs only
+  ([gap](gaps/vad-edge-context-bindings.md)).
+- `sherpa-onnx-vad-with-offline-asr` now recognizes a segment still open
+  at the end of a file whose length is a multiple of the detector window;
+  it used to drop it.
+
 ### Bulk decoding
 
 [`sherpa-onnx-offline-parallel`](topics/bulk-decoding.md) decodes a list
@@ -181,6 +195,7 @@ present and prints a warning describing the correct result.
 - [Typed collections of nested options](gaps/sketches/nested-option-collections.md),
   including multiple scorers and possible multiple-FST configuration.
 - [What the language bindings' checks did not cover](gaps/fork-feature-bindings.md).
+- [Segment edge context has no binding or automated test](gaps/vad-edge-context-bindings.md).
 - [A public inflight decoder API](gaps/public-inflight-decoder-api.md)
   for every decoder that can keep utterances in flight.
 - [Static build aborts when a model loads (GCC 15)](gaps/static-onnxruntime-abort.md).
