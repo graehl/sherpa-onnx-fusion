@@ -207,7 +207,8 @@ for a list of pre-trained models to download.
   fprintf(stderr, "Started!\n");
   int32_t window_size = vad_config.silero_vad.window_size;
   int32_t i = 0;
-  while (i < samples.size()) {
+  // <=: a length that is a multiple of window_size still reaches Flush().
+  while (i <= samples.size()) {
     if (i + window_size <= samples.size()) {
       vad->AcceptWaveform(samples.data() + i, window_size);
     } else {
