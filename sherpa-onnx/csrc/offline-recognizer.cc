@@ -47,10 +47,14 @@ void OfflineRecognizerConfig::Register(ParseOptions *po) {
                "Used only when decoding_method is modified_beam_search");
 
   po->Register("blank-penalty", &blank_penalty,
-               "The penalty applied on blank symbol during decoding. "
-               "Note: It is a positive value. "
-               "Increasing value will lead to lower deletion at the cost"
-               "of higher insertions. "
+               "Pre-softmax value subtracted from the transducer blank logit "
+               "at every (t, u) step before log-softmax (positive values shift "
+               "the log-partition adaptively per frame rather than cancelling "
+               "over fixed-T alignments, lowering deletions at the cost of "
+               "higher insertions). Useful to patch blank-bias drift from "
+               "training/eval length or silence mismatch (e.g., concatenated "
+               "long-clip training vs short/conversational eval); for LM "
+               "shallow-fusion tax in beam search, prefer --length-bonus. "
                "Currently only applicable for transducer models.");
 
   po->Register(
