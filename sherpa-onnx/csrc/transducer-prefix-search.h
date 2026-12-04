@@ -44,6 +44,9 @@ struct TransducerPrefixSearchOptions {
 
   // Per hypothesis, only its most probable non-blank tokens extend it.
   int32_t max_token_candidates = 8;
+  // When in (0, 1), skip non-blank token expansion for a hypothesis when its
+  // blank probability is at least this threshold. 0 disables.
+  float blank_skip_threshold = 0.0f;
 
   // kRnnt and kTdt: at most this many expansions within one frame; the last
   // allows only transitions that leave the frame.

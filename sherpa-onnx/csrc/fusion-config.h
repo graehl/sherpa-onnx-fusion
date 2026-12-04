@@ -28,6 +28,10 @@ struct FusionConfig {
   // CTC prefix search.
   std::string ctc_alignment = "sum";  // "sum" or "max"
   int32_t token_candidates = 8;
+  // Transducer prefix search: when > 0, skip expanding non-blank token
+  // candidates for any hypothesis whose P(blank) >= blank_skip_threshold at
+  // the current frame (cuts joiner/LM work on silence frames). 0 disables.
+  float blank_skip_threshold = 0.0f;
   // A hypothesis survives a frame only within this score of the best.
   // Zero or less means no limit. See the topic for the sweep behind 12.
   float score_beam = 12.0f;

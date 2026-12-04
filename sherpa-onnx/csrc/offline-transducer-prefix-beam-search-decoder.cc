@@ -25,6 +25,7 @@ TransducerPrefixSearchOptions MakeTransducerPrefixSearchOptions(
   options.topology = topology;
   options.max_active = max_active;
   options.max_token_candidates = config.token_candidates;
+  options.blank_skip_threshold = config.blank_skip_threshold;
   if (config.score_beam > 0) options.beam = config.score_beam;
   options.length_bonus = config.length_bonus;
   options.length_bonus_unit = config.length_bonus_unit == "word"

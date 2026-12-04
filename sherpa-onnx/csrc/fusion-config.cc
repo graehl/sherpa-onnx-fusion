@@ -63,6 +63,11 @@ void FusionConfig::Register(ParseOptions *po) {
                "Used only when decoding_method is prefix_beam_search. Number "
                "of most probable tokens per frame that may extend a "
                "hypothesis.");
+  po->Register("blank-skip-threshold", &blank_skip_threshold,
+               "Used only when decoding_method is prefix_beam_search for "
+               "transducer models. When in (0, 1), skip expanding non-blank "
+               "token candidates (and LM queries) for any hypothesis whose "
+               "P(blank) >= this threshold at the current frame. 0 disables.");
   po->Register("trace-survival", &trace_survival,
                "Used only when decoding_method is prefix_beam_search, for "
                "offline transducer models. Measure the hypothesis beam and "
@@ -109,6 +114,11 @@ bool FusionConfig::Validate() const {
                      token_candidates);
     return false;
   }
+  if (!(blank_skip_threshold >= 0.0f && blank_skip_threshold < 1.0f)) {
+    SHERPA_ONNX_LOGE("--blank-skip-threshold must be in [0, 1). Given: %g",
+                     blank_skip_threshold);
+    return false;
+  }
   return true;
 }
 
@@ -129,6 +139,7 @@ std::string FusionConfig::ToString() const {
   os << "modified_beam_search_rules="
      << (modified_beam_search_rules ? "True" : "False") << ", ";
   os << "token_candidates=" << token_candidates << ", ";
+  os << "blank_skip_threshold=" << blank_skip_threshold << ", ";
   os << "score_beam=" << score_beam << ", ";
   os << "trace_survival=" << (trace_survival ? "True" : "False") << ", ";
   os << "prune_waiting=" << (prune_waiting ? "True" : "False") << ", ";
