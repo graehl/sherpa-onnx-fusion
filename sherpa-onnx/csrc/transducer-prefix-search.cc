@@ -294,6 +294,10 @@ void TransducerPrefixSearch::Expand(const float *log_probs,
   int32_t vocab_size = static_cast<int32_t>(vocabulary.tokens.size());
   size_t limit =
       static_cast<size_t>(std::max(options_.max_token_candidates, 0));
+  bool use_blank_skip = options_.blank_skip_threshold > 0.0f &&
+                        options_.blank_skip_threshold < 1.0f;
+  float blank_skip_log_prob =
+      use_blank_skip ? std::log(options_.blank_skip_threshold) : 0.0f;
   bool tdt = options_.topology == TransducerTopology::kTdt;
   bool tokens_stay = options_.topology == TransducerTopology::kRnnt;
   // In the last round of a frame nothing may stay in the frame.
@@ -357,6 +361,10 @@ void TransducerPrefixSearch::Expand(const float *log_probs,
       }
     } else {
       AddArrival(index, 1, mass + row[blank], need);
+    }
+
+    if (use_blank_skip && !prune_steps && row[blank] >= blank_skip_log_prob) {
+      continue;
     }
 
     // The most probable emittable tokens, ties to the lower ID.
