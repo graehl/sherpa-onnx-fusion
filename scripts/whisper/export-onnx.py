@@ -90,7 +90,7 @@ def add_meta_data(filename: str, meta_data: Dict[str, Any], global_positions=Fal
         meta.key = key
         meta.value = str(value)
 
-    if "large" in filename or "turbo" in filename:
+    if "large" in filename or ("turbo" in filename and "encoder" in filename):
         external_filename = filename.split(".onnx")[0]
         onnx.save(
             model,
@@ -637,16 +637,9 @@ def main():
         **export_options,
     )
 
-    if "large" in args.model:
-        decoder_external_filename = decoder_filename.split(".onnx")[0]
-        decoder_model = onnx.load(decoder_filename)
-        onnx.save(
-            decoder_model,
-            decoder_filename,
-            save_as_external_data=True,
-            all_tensors_to_one_file=True,
-            location=decoder_external_filename + ".weights",
-        )
+    # The decoder also describes the tokenizer and cache layout when its
+    # encoder runs in LiteRT instead of an ONNX session.
+    add_meta_data(decoder_filename, encoder_meta_data)
 
     # Generate int8 quantization models
     # See https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html#data-type-selection

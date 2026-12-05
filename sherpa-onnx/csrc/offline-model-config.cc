@@ -158,6 +158,25 @@ static bool ValidateOfflineModelConfig(const OfflineModelConfig &config,
   }
 
   if (!config.whisper.encoder.empty()) {
+    if (EndsWith(config.whisper.encoder, ".tflite")) {
+      if (config.provider != "cpu" && config.provider != "npu" &&
+          config.provider != "gpu") {
+        SHERPA_ONNX_LOGE(
+            "Whisper LiteRT encoder provider must be cpu, gpu or npu");
+        return false;
+      }
+      if (config.litert_environment && !config.litert_dispatch_dir.empty()) {
+        SHERPA_ONNX_LOGE(
+            "Set the dispatch directory on the borrowed LiteRT environment");
+        return false;
+      }
+      if (!config.litert_window.empty()) {
+        SHERPA_ONNX_LOGE(
+            "For Whisper use --encoder.window.seconds and "
+            "--encoder.window.overlap");
+        return false;
+      }
+    }
     return validate(config.whisper);
   }
 

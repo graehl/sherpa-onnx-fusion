@@ -81,7 +81,9 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
   }
 
   void DecodeStreams(OfflineStream **ss, int32_t n) const override {
-    if (encoder_->Active() || AnyHasEncoderOutput(ss, n)) EncodeStreams(ss, n);
+    if (encoder_->Active() || (n > 1 && model_->FixedEncoderBatch() > 1) ||
+        AnyHasEncoderOutput(ss, n))
+      EncodeStreams(ss, n);
     for (int32_t i = 0; i != n; ++i) {
       DecodeStream(ss[i]);
     }

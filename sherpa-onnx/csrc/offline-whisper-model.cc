@@ -23,6 +23,9 @@
 #endif
 
 #include "sherpa-onnx/csrc/file-utils.h"
+#if SHERPA_ONNX_ENABLE_LITERT
+#include "sherpa-onnx/csrc/offline-whisper-litert-encoder.h"
+#endif
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/math.h"
 #include "sherpa-onnx/csrc/offline-whisper-lang-probs.h"
@@ -32,16 +35,30 @@
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
+namespace {
+Ort::SessionOptions WhisperSessionOptions(const OfflineModelConfig &config,
+                                          CudaProviderInfo *cuda) {
+  if (EndsWith(config.whisper.encoder, ".tflite"))
+    return GetSessionOptions(config.num_threads, "cpu");
+  return GetSessionOptions(config, cuda);
+}
+}  // namespace
 
 class OfflineWhisperModel::Impl {
  public:
   explicit Impl(const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config, &cuda_provider_info_)),
+        sess_opts_(WhisperSessionOptions(config, &cuda_provider_info_)),
         allocator_{},
         cpu_mem_info_(
             Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault)) {
+    if (EndsWith(config.whisper.encoder, ".tflite")) {
+      decoder_sess_ = std::make_unique<Ort::Session>(
+          env_, SHERPA_ONNX_TO_ORT_PATH(config.whisper.decoder), sess_opts_);
+      InitLiteRt({});
+      return;
+    }
     encoder_sess_ = std::make_unique<Ort::Session>(
         env_, SHERPA_ONNX_TO_ORT_PATH(config.whisper.encoder), sess_opts_);
     InitEncoder(nullptr, 0);
@@ -74,10 +91,17 @@ class OfflineWhisperModel::Impl {
   Impl(Manager *mgr, const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config, &cuda_provider_info_)),
+        sess_opts_(WhisperSessionOptions(config, &cuda_provider_info_)),
         allocator_{},
         cpu_mem_info_(
             Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault)) {
+    if (EndsWith(config.whisper.encoder, ".tflite")) {
+      auto decoder = ReadFile(mgr, config.whisper.decoder);
+      decoder_sess_ = std::make_unique<Ort::Session>(
+          env_, decoder.data(), decoder.size(), sess_opts_);
+      InitLiteRt(ReadFile(mgr, config.whisper.encoder));
+      return;
+    }
     {
       auto buf = ReadFile(mgr, config.whisper.encoder);
       InitEncoder(buf.data(), buf.size());
@@ -114,6 +138,9 @@ class OfflineWhisperModel::Impl {
   std::pair<Ort::Value, Ort::Value> ForwardEncoder(
       Ort::Value features, bool host = false,
       std::vector<int64_t> starts = {}) {
+#if SHERPA_ONNX_ENABLE_LITERT
+    if (litert_) return litert_->Run(std::move(features), starts, allocator_);
+#endif
     std::vector<Ort::Value> encoder_out;
     std::array<Ort::Value, 2> inputs{std::move(features), Ort::Value{nullptr}};
     size_t count = 1;
@@ -290,11 +317,12 @@ class OfflineWhisperModel::Impl {
     return fixed_frames_ > 0 ? fixed_frames_ : 2 * audio_ctx_;
   }
   int32_t FixedEncoderFrames() const { return fixed_frames_; }
+  int32_t FixedEncoderBatch() const { return fixed_batch_; }
   bool CanBatchEncoder() const { return batch_encoder_; }
   bool DynamicCrossAttention() const { return dynamic_cross_attention_; }
   bool HasPositionOffset() const {
-    return encoder_input_names_.size() == 2 &&
-           encoder_input_names_[1] == "position_offset";
+    return fixed_batch_ > 0 || (encoder_input_names_.size() == 2 &&
+                                encoder_input_names_[1] == "position_offset");
   }
   int32_t DecoderLayers() const { return n_text_layer_; }
 
@@ -401,14 +429,40 @@ class OfflineWhisperModel::Impl {
 #endif
     }
 
-    Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
-    SHERPA_ONNX_READ_META_DATA(n_mels_, "n_mels");
-    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(audio_ctx_, "n_audio_ctx", 1500);
     const auto shape = encoder_sess_->GetInputTypeInfo(0)
                            .GetTensorTypeAndShapeInfo()
                            .GetShape();
     fixed_frames_ = std::max<int64_t>(0, shape.at(2));
     batch_encoder_ = shape.at(0) < 0;
+    ReadMetadata(meta_data);
+  }
+
+  void InitLiteRt(std::vector<char> asset) {
+#if SHERPA_ONNX_ENABLE_LITERT
+    auto metadata = decoder_sess_->GetModelMetadata();
+    if (LookupCustomModelMetaData(metadata, "n_mels", allocator_).empty())
+      throw std::invalid_argument(
+          "Whisper LiteRT requires decoder metadata; export a paired decoder "
+          "with scripts/whisper/export-onnx.py");
+    ReadMetadata(metadata);
+    litert_ = std::make_unique<OfflineWhisperLiteRtEncoder>(config_,
+                                                            std::move(asset));
+    litert_->CheckDecoder(n_mels_, n_text_layer_, n_text_state_);
+    fixed_frames_ = litert_->Frames();
+    fixed_batch_ = litert_->Batch();
+    batch_encoder_ = fixed_batch_ > 1;
+    InitDecoder(nullptr, 0);
+#else
+    throw std::invalid_argument(
+        "Rebuild with SHERPA_ONNX_ENABLE_LITERT=ON for a .tflite Whisper "
+        "encoder");
+#endif
+  }
+
+  void ReadMetadata(Ort::ModelMetadata &meta_data) {
+    Ort::AllocatorWithDefaultOptions allocator;
+    SHERPA_ONNX_READ_META_DATA(n_mels_, "n_mels");
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(audio_ctx_, "n_audio_ctx", 1500);
     SHERPA_ONNX_READ_META_DATA(n_text_layer_, "n_text_layer");
     SHERPA_ONNX_READ_META_DATA(n_text_ctx_, "n_text_ctx");
     SHERPA_ONNX_READ_META_DATA(n_text_state_, "n_text_state");
@@ -479,7 +533,8 @@ class OfflineWhisperModel::Impl {
     if (has_attention_output_) {
       // Try to read n_alignment_heads from encoder metadata
       Ort::AllocatorWithDefaultOptions allocator;
-      Ort::ModelMetadata meta_data = encoder_sess_->GetModelMetadata();
+      Ort::ModelMetadata meta_data =
+          (encoder_sess_ ? encoder_sess_ : decoder_sess_)->GetModelMetadata();
       SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(n_alignment_heads_,
                                               "n_alignment_heads", 0);
 
@@ -537,6 +592,10 @@ class OfflineWhisperModel::Impl {
   // model meta data
   int32_t n_mels_ = 80;
   int32_t fixed_frames_ = 0;
+  int32_t fixed_batch_ = 0;
+#if SHERPA_ONNX_ENABLE_LITERT
+  std::unique_ptr<OfflineWhisperLiteRtEncoder> litert_;
+#endif
   int32_t audio_ctx_ = 1500;
   bool batch_encoder_ = false;
   bool dynamic_cross_attention_ = false;
@@ -667,6 +726,9 @@ int32_t OfflineWhisperModel::MaxEncoderFrames() const {
 }
 int32_t OfflineWhisperModel::FixedEncoderFrames() const {
   return impl_->FixedEncoderFrames();
+}
+int32_t OfflineWhisperModel::FixedEncoderBatch() const {
+  return impl_->FixedEncoderBatch();
 }
 bool OfflineWhisperModel::CanBatchEncoder() const {
   return impl_->CanBatchEncoder();

@@ -57,6 +57,7 @@ struct OfflineEncoderAdapter {
   std::function<std::vector<Ort::Value>(Ort::Value, Ort::Value,
                                         std::vector<int64_t>)>
       encode_at;
+  int32_t max_batch_size = 0;  // 0 for an unrestricted batch
 };
 
 // Runs an offline model's encoder for streams and keeps each stream's

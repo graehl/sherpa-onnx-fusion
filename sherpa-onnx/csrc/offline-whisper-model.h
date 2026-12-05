@@ -51,6 +51,7 @@ class OfflineWhisperModel {
   bool HasPositionOffset() const;
   int32_t MaxEncoderFrames() const;
   int32_t FixedEncoderFrames() const;
+  int32_t FixedEncoderBatch() const;
   bool CanBatchEncoder() const;
   bool DynamicCrossAttention() const;
   int32_t DecoderLayers() const;

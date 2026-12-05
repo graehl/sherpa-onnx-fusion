@@ -126,6 +126,9 @@ and TDT, § Matching the existing decoders).
   accept variable-length cross-attention, and the encoder needs the
   `position_offset` input for global audio positions. The tested Korean Turbo checkpoint
   skipped speech across windows. See [Whisper windows](topics/chunked-encoding.md#whisper).
+- Whisper encoders can run as fixed-length, fixed-batch LiteRT graphs.
+  The ONNX decoder and its fusion scorers work with either encoder.
+  See [conversion, batching and Pixel TPU compilation](topics/litert-backend.md#whisper).
 - w2v-BERT CTC models in LiteRT's `.tflite` form
   (`-DSHERPA_ONNX_ENABLE_LITERT=ON`, off by default), including a graph
   compiled for a Pixel 10 or 11, run on its TPU with `--provider=npu`
