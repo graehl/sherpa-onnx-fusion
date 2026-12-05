@@ -111,35 +111,35 @@ std::vector<int32_t> OfflineWhisperBeamSearch::Decode(
       Hypothesis end = parent;
       end.finished = true;
       end.cache.reset();
+      Ort::Value logits{nullptr};
+      std::shared_ptr<Cache> cache;
+      if (step == 0) {
+        logits = std::move(std::get<0>(initial));
+        cache = std::make_shared<Cache>(std::move(std::get<1>(initial)),
+                                        std::move(std::get<2>(initial)));
+      } else {
+        std::array<int64_t, 2> shape{1, 1};
+        auto token = Ort::Value::CreateTensor<int64_t>(model_->Allocator(),
+                                                       shape.data(), 2);
+        auto offset = Ort::Value::CreateTensor<int64_t>(model_->Allocator(),
+                                                        shape.data(), 1);
+        *token.GetTensorMutableData<int64_t>() = trie.At(parent.node)->token;
+        *offset.GetTensorMutableData<int64_t>() = prompt + step - 1;
+        auto out = model_->ForwardDecoder(
+            std::move(token), View(&parent.cache->first),
+            View(&parent.cache->second), View(&std::get<3>(initial)),
+            View(&std::get<4>(initial)), std::move(offset));
+        logits = std::move(std::get<0>(out));
+        cache = std::make_shared<Cache>(std::move(std::get<1>(out)),
+                                        std::move(std::get<2>(out)));
+      }
+      auto info = logits.GetTensorTypeAndShapeInfo();
+      auto *p = logits.GetTensorMutableData<float>() + info.GetElementCount() -
+                info.GetShape().back();
+      // In text mode only regular tokens and EOT are legal continuations.
+      LogSoftmax(p, eot + 1);
+      end.acoustic += p[eot];
       if (step < limit) {
-        Ort::Value logits{nullptr};
-        std::shared_ptr<Cache> cache;
-        if (step == 0) {
-          logits = std::move(std::get<0>(initial));
-          cache = std::make_shared<Cache>(std::move(std::get<1>(initial)),
-                                          std::move(std::get<2>(initial)));
-        } else {
-          std::array<int64_t, 2> shape{1, 1};
-          auto token = Ort::Value::CreateTensor<int64_t>(model_->Allocator(),
-                                                         shape.data(), 2);
-          auto offset = Ort::Value::CreateTensor<int64_t>(model_->Allocator(),
-                                                          shape.data(), 1);
-          *token.GetTensorMutableData<int64_t>() = trie.At(parent.node)->token;
-          *offset.GetTensorMutableData<int64_t>() = prompt + step - 1;
-          auto out = model_->ForwardDecoder(
-              std::move(token), View(&parent.cache->first),
-              View(&parent.cache->second), View(&std::get<3>(initial)),
-              View(&std::get<4>(initial)), std::move(offset));
-          logits = std::move(std::get<0>(out));
-          cache = std::make_shared<Cache>(std::move(std::get<1>(out)),
-                                          std::move(std::get<2>(out)));
-        }
-        auto info = logits.GetTensorTypeAndShapeInfo();
-        auto *p = logits.GetTensorMutableData<float>() +
-                  info.GetElementCount() - info.GetShape().back();
-        // In text mode only regular tokens and EOT are legal continuations.
-        LogSoftmax(p, eot + 1);
-        end.acoustic += p[eot];
         for (int32_t id : TopkIndex(p, eot, fusion_.token_candidates)) {
           if (!vocabulary_->tokens[id].emit) continue;
           Hypothesis child;
