@@ -581,15 +581,14 @@ std::string OfflineRecognitionResult::AsJsonString() const {
   os << "[";
 
   sep = "";
-  auto oldFlags = os.flags();
   for (const auto &t : tokens) {
-    if (t.size() == 1 && static_cast<uint8_t>(t[0]) > 0x7f) {
-      const uint8_t *p = reinterpret_cast<const uint8_t *>(t.c_str());
-      os << sep << "\""
-         << "<0x" << std::hex << std::uppercase << static_cast<uint32_t>(p[0])
-         << ">"
-         << "\"";
-      os.flags(oldFlags);
+    if (!IsUtf8(t)) {
+      // A byte-BPE token may end or begin partway through a character.
+      // Keep one JSON token and preserve each byte using the byte notation.
+      constexpr char hex[] = "0123456789ABCDEF";
+      os << sep << '"';
+      for (uint8_t c : t) os << "<0x" << hex[c >> 4] << hex[c & 15] << '>';
+      os << '"';
     } else {
       os << sep << QuoteJsonString(t);
     }

@@ -10,6 +10,14 @@
 
 namespace sherpa_onnx {
 
+TEST(OfflineStream, JsonPreservesSplitUtf8TokenBytes) {
+  OfflineRecognitionResult result;
+  result.tokens = {" \xed", "\x95\x9c", "한"};
+  EXPECT_NE(result.AsJsonString().find(
+                "[\"<0x20><0xED>\", \"<0x95><0x9C>\", \"한\"]"),
+            std::string::npos);
+}
+
 TEST(OfflineStream, SpeakerDiarizationKeepsSamples) {
   std::vector<float> samples = {0.1, -0.2, 0.3, -0.4, 0.5};
 
