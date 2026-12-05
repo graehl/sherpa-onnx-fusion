@@ -58,6 +58,10 @@ struct FusionConfig {
   // when the decoder is destroyed (TransducerPrefixSearchOptions::
   // trace_survival). Costs memory and time; off by default.
   bool trace_survival = false;
+  // Optional decode-trace-v1 Tier-1 `.nbest.jsonl` output path (and sibling
+  // `.meta.json`). Off when empty.
+  std::string trace_nbest_out;
+  int32_t trace_nbest = 8;
   // TDT prefix search: also cut the lists of arrivals waiting past the next
   // frame at the end of every round (TransducerPrefixSearchOptions::
   // prune_waiting); 0 for a limit means twice max-active-paths, or half of

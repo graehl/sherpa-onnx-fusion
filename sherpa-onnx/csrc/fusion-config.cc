@@ -74,6 +74,13 @@ void FusionConfig::Register(ParseOptions *po) {
                "score beam each result needed, and how a cut of the lists "
                "waiting for later frames would have affected results and "
                "memory, and log a table of it at the end. Costs time.");
+  po->Register("trace-nbest-out", &trace_nbest_out,
+               "Used only when decoding_method is prefix_beam_search, for "
+               "offline transducer models. Optional decode-trace-v1 Tier-1 "
+               "`.nbest.jsonl` output path (also writes sibling `.meta.json` "
+               "with weights, pruning parameters, and work counters).");
+  po->Register("trace-nbest", &trace_nbest,
+               "With --trace-nbest-out: hypotheses written per utterance.");
   po->Register("prune-waiting", &prune_waiting,
                "Used only when decoding_method is prefix_beam_search, for "
                "TDT models. At the end of every round, also cut each list of "
@@ -112,6 +119,10 @@ bool FusionConfig::Validate() const {
   if (token_candidates < 1) {
     SHERPA_ONNX_LOGE("--token-candidates must be positive. Given: %d",
                      token_candidates);
+    return false;
+  }
+  if (trace_nbest < 1) {
+    SHERPA_ONNX_LOGE("--trace-nbest must be positive. Given: %d", trace_nbest);
     return false;
   }
   if (!(blank_skip_threshold >= 0.0f && blank_skip_threshold < 1.0f)) {

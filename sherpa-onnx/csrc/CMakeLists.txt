@@ -186,6 +186,7 @@ set(sources
   transducer-keyword-decoder.cc
   transducer-prefix-search.cc
   transducer-survival-summary.cc
+  fusion-trace-writer.cc
   transpose.cc
   unbind.cc
   utils.cc
@@ -925,6 +926,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     stack-test.cc
     text-utils-test.cc
     transducer-prefix-search-test.cc
+    fusion-trace-writer-test.cc
     text2token-test.cc
     transpose-test.cc
     unbind-test.cc
