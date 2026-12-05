@@ -59,10 +59,15 @@ def get_args():
         type=Path,
         help="Local OpenAI-format checkpoint, including models trained with a shorter audio context.",
     )
+    parser.add_argument(
+        "--global-positions",
+        action="store_true",
+        help="Export an encoder with a per-window position_offset input for stitching.",
+    )
     return parser.parse_args()
 
 
-def add_meta_data(filename: str, meta_data: Dict[str, Any]):
+def add_meta_data(filename: str, meta_data: Dict[str, Any], global_positions=False):
     """Add meta data to an ONNX model. It is changed in-place.
 
     Args:
@@ -72,6 +77,10 @@ def add_meta_data(filename: str, meta_data: Dict[str, Any]):
         Key-value pairs.
     """
     model = onnx.load(filename)
+    if global_positions:
+        from add_global_positions import add_global_positions
+
+        add_global_positions(model)
 
     while len(model.metadata_props):
         model.metadata_props.pop()
@@ -532,7 +541,11 @@ def main():
         "no_timestamps": tokenizer.no_timestamps,
     }
     print(f"encoder_meta_data: {encoder_meta_data}")
-    add_meta_data(filename=encoder_filename, meta_data=encoder_meta_data)
+    add_meta_data(
+        filename=encoder_filename,
+        meta_data=encoder_meta_data,
+        global_positions=args.global_positions,
+    )
 
     n_audio = mel.shape[0]
     tokens = torch.tensor([[tokenizer.sot, tokenizer.sot, tokenizer.sot]] * n_audio).to(

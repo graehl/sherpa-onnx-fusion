@@ -218,7 +218,16 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
       where[k] = {static_cast<int32_t>(outputs.size()),
                   static_cast<int32_t>(k - first)};
     }
-    auto out = adapter_.encode(std::move(x), std::move(x_length));
+    std::vector<Ort::Value> out;
+    if (adapter_.encode_at) {
+      std::vector<int64_t> starts;
+      for (size_t k = first; k != end; ++k)
+        starts.push_back(segments[k].start / grid);
+      out = adapter_.encode_at(std::move(x), std::move(x_length),
+                               std::move(starts));
+    } else {
+      out = adapter_.encode(std::move(x), std::move(x_length));
+    }
     outputs.push_back(
         std::make_shared<EncoderOutputBatch>(std::move(out[0]), out[1]));
   };

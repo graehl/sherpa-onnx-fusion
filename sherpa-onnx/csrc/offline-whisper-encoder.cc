@@ -50,6 +50,10 @@ std::pair<int32_t, int32_t> WhisperInputExtent(const OfflineWhisperModel &model,
 std::unique_ptr<OfflineStreamEncoder> MakeWhisperStreamEncoder(
     OfflineWhisperModel *model, const OfflineModelConfig &config) {
   const auto &options = config.encoder;
+  if (options.window.Enabled() && !model->HasPositionOffset())
+    throw std::invalid_argument(
+        "Whisper stitching requires a position_offset encoder. Convert the "
+        "encoder with scripts/whisper/add_global_positions.py");
   if (options.window.Enabled() &&
       (!model->DynamicCrossAttention() ||
        std::lround(options.window.seconds * 100) > model->MaxEncoderFrames())) {
@@ -67,13 +71,14 @@ std::unique_ptr<OfflineStreamEncoder> MakeWhisperStreamEncoder(
   adapter.input_extent = [model, &config](int32_t n) {
     return WhisperInputExtent(*model, config, n);
   };
-  adapter.encode = [model](Ort::Value features, Ort::Value lengths) {
+  adapter.encode_at = [model](Ort::Value features, Ort::Value lengths,
+                              std::vector<int64_t> starts) {
     auto shape = features.GetTensorTypeAndShapeInfo().GetShape();
     if (shape[1] > model->MaxEncoderFrames())
       throw std::invalid_argument(
           "Padded Whisper window exceeds encoder context");
-    auto kv =
-        model->ForwardEncoderOnHost(Transpose12(model->Allocator(), &features));
+    auto kv = model->ForwardEncoderOnHost(
+        Transpose12(model->Allocator(), &features), std::move(starts));
     // [layer, batch, time, state] -> [batch, time, layer * 2 * state].
     auto dims = kv.first.GetTensorTypeAndShapeInfo().GetShape();
     if (dims.size() != 4)

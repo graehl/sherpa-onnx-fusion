@@ -42,27 +42,31 @@ class TestWhisperFusion(unittest.TestCase):
                 return numpy_helper.from_array(np.array(values, dtype=np.int64), name)
 
             # A fixed twelve-second encoder and a variable-time decoder.
-            # Select one mel bin of each two frames as a cross-attention row.
+            # Emit each row's absolute position so the decoder can check that
+            # overlapped and batched windows reconstruct the full position ramp.
             enc = helper.make_graph(
                 [
+                    helper.make_node("Cast", ["position_offset"], ["offset_f"], to=f),
                     helper.make_node(
-                        "Slice", ["mel", "start", "stop", "axes", "steps"], ["rows"]
+                        "Unsqueeze", ["offset_f", "offset_axes"], ["starts"]
                     ),
-                    helper.make_node(
-                        "Transpose", ["rows"], ["time_major"], perm=[0, 2, 1]
-                    ),
-                    helper.make_node("Unsqueeze", ["time_major", "layer_axis"], ["k"]),
+                    helper.make_node("Add", ["starts", "local_index"], ["absolute"]),
+                    helper.make_node("Unsqueeze", ["absolute", "layer_axis"], ["k"]),
                     helper.make_node("Identity", ["k"], ["v"]),
                 ],
                 "encoder",
-                [value("mel", f, [1, 80, 1200])],
-                [value(n, f, cross_shape) for n in ["k", "v"]],
                 [
-                    tensor("start", [0, 0]),
-                    tensor("stop", [1, 1200]),
-                    tensor("axes", [1, 2]),
-                    tensor("steps", [1, 2]),
+                    value("mel", f, ["batch", 80, 1200]),
+                    value("position_offset", i64, ["batch"]),
+                ],
+                [value(n, f, [1, "batch", 600, 1]) for n in ["k", "v"]],
+                [
                     tensor("layer_axis", [0]),
+                    tensor("offset_axes", [1, 2]),
+                    numpy_helper.from_array(
+                        np.arange(600, dtype=np.float32).reshape(1, 600, 1),
+                        "local_index",
+                    ),
                 ],
             )
             dec = helper.make_graph(
@@ -70,8 +74,18 @@ class TestWhisperFusion(unittest.TestCase):
                     helper.make_node("Gather", ["scores", "tokens"], ["acoustic"]),
                     helper.make_node("Shape", ["cv"], ["dims"]),
                     helper.make_node("Gather", ["dims", "time_axis"], ["time"]),
+                    helper.make_node("Range", ["first", "time", "step"], ["indices"]),
+                    helper.make_node("Cast", ["indices"], ["expected"], to=f),
+                    helper.make_node("Reshape", ["cv", "flat_shape"], ["actual"]),
+                    helper.make_node("Sub", ["actual", "expected"], ["diff"]),
+                    helper.make_node("Abs", ["diff"], ["errors"]),
+                    helper.make_node(
+                        "ReduceMax", ["errors"], ["max_error"], keepdims=0
+                    ),
+                    helper.make_node("Less", ["max_error", "epsilon"], ["aligned"]),
                     helper.make_node("Greater", ["time", "thirty_seconds"], ["long"]),
-                    helper.make_node("Where", ["long", "bonus", "zero"], ["bias"]),
+                    helper.make_node("And", ["long", "aligned"], ["valid"]),
+                    helper.make_node("Where", ["valid", "bonus", "zero"], ["bias"]),
                     helper.make_node("Add", ["acoustic", "bias"], ["logits"]),
                     helper.make_node("Identity", ["sk"], ["next_k"]),
                     helper.make_node("Identity", ["sv"], ["next_v"]),
@@ -86,7 +100,11 @@ class TestWhisperFusion(unittest.TestCase):
                 [
                     numpy_helper.from_array(logits, "scores"),
                     tensor("time_axis", 2),
+                    tensor("first", 0),
+                    tensor("step", 1),
+                    tensor("flat_shape", [-1]),
                     tensor("thirty_seconds", 1500),
+                    numpy_helper.from_array(np.asarray(0.01, np.float32), "epsilon"),
                     numpy_helper.from_array(
                         np.array([0, 0, 0, 1, 0, 0, 0], np.float32), "bonus"
                     ),
