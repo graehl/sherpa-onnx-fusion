@@ -119,6 +119,12 @@ and TDT, § Matching the existing decoders).
   RNN-T and TDT; `--encoder.lengths` and `--encoder.pad-to` keep encoder
   inputs to a few lengths for a GPU or NPU. On a 92 s recording, 20 s
   windows cut peak memory 1.6 to 3.7 times on three public models.
+- ONNX Whisper can use the same window scheduler and blend per-layer
+  cross-attention keys and values before one decode. For example,
+  `--encoder.window.seconds=12 --encoder.window.overlap=3` works with
+  `sherpa-onnx-offline-parallel --decode-threads=2`. The decoder must
+  accept variable-length cross-attention. The tested Korean Turbo checkpoint
+  skipped speech across windows. See [Whisper windows](topics/chunked-encoding.md#whisper).
 - w2v-BERT CTC models in LiteRT's `.tflite` form
   (`-DSHERPA_ONNX_ENABLE_LITERT=ON`, off by default), including a graph
   compiled for a Pixel 10 or 11, run on its TPU with `--provider=npu`

@@ -169,7 +169,8 @@ OfflineWhisperGreedySearchDecoder::Decode(
       0, n_text_ctx - static_cast<int32_t>(initial_tokens.size()) - 1);
   int32_t max_context_tokens = params.max_context_tokens;
   if (max_context_tokens == 0) {
-    max_context_tokens = n_text_ctx / 2;
+    max_context_tokens =
+        num_feature_frames > 3000 ? max_allowed_context_tokens : n_text_ctx / 2;
   } else if (max_context_tokens < 0) {
     max_context_tokens = max_allowed_context_tokens;
   } else {

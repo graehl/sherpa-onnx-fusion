@@ -73,9 +73,8 @@ void OfflineWhisperModelConfig::Register(ParseOptions *po) {
       "Suggested value: 50 for English models. 300 for multilingual models. "
       "Since we have removed the 30-second constraint, we need to add some "
       "tail padding frames "
-      "so that whisper can detect the eot token. With -1, ONNX CPU ASR uses "
-      "50 for English-only models and 300 for multilingual models. Other "
-      "ONNX paths use 1000.");
+      "so that whisper can detect the eot token. With -1, ONNX ASR uses "
+      "50 for English-only models and 300 for multilingual models.");
 
   po->Register(
       "whisper-enable-token-timestamps", &enable_token_timestamps,

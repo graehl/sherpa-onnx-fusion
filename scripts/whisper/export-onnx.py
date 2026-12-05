@@ -14,6 +14,7 @@ use any T <= 30.
 """
 
 import argparse
+import inspect
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -52,6 +53,11 @@ def get_args():
             "medium-aishell",
             ],
         # fmt: on
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        help="Local OpenAI-format checkpoint, including models trained with a shorter audio context.",
     )
     return parser.parse_args()
 
@@ -397,15 +403,13 @@ def load_model(name: str):
     elif name == "medium-aishell":
         filename = "./medium-aishell.pt"
         if not Path(filename).is_file():
-            raise ValueError(
-                """
+            raise ValueError("""
                 Please go to https://huggingface.co/yuekai/icefall_asr_aishell_whisper/tree/main/exp_medium
                 to download whisper-medium-aishell1-epoch-10-avg-4.pt
                 You can use the following command to do that:
 
                 wget -O medium-aishell.pt https://huggingface.co/yuekai/icefall_asr_aishell_whisper/resolve/main/exp_medium/whisper-medium-aishell1-epoch-10-avg-4.pt
-            """
-            )
+            """)
         return whisper.load_model(filename)
     else:
         return whisper.load_model(name)
@@ -420,7 +424,17 @@ def main():
 
     opset_version = 17
 
-    model = load_model(name)
+    model = (
+        whisper.load_model(str(args.checkpoint))
+        if args.checkpoint
+        else load_model(name)
+    )
+    # The symbolic time axes below are specified for the TorchScript exporter.
+    export_options = (
+        {"dynamo": False}
+        if "dynamo" in inspect.signature(torch.onnx.export).parameters
+        else {}
+    )
     print(model.dims)
 
     print(
@@ -446,26 +460,10 @@ def main():
 
     model.eval()
     print(model.dims)
-    audio = torch.rand(16000 * 2)
-    audio = whisper.pad_or_trim(audio)
-    assert audio.shape == (16000 * 30,), audio.shape
-
-    if args.model in ("distil-large-v3", "distil-large-v3.5"):
-        n_mels = 128
-    elif args.model in (
-        "large",
-        "large-v3",
-        "turbo",
-    ):
-        n_mels = 128
-    else:
-        n_mels = 80
-
-    mel = (
-        whisper.log_mel_spectrogram(audio, n_mels=n_mels).to(model.device).unsqueeze(0)
-    )
     batch_size = 1
-    assert mel.shape == (batch_size, n_mels, 30 * 100), mel.shape
+    mel = torch.randn(
+        batch_size, model.dims.n_mels, 2 * model.dims.n_audio_ctx, device=model.device
+    )
 
     encoder = AudioEncoderTensorCache(model.encoder, model.decoder)
 
@@ -493,9 +491,10 @@ def main():
         output_names=["n_layer_cross_k", "n_layer_cross_v"],
         dynamic_axes={
             "mel": {0: "n_audio", 2: "T"},  # n_audio is also known as batch_size
-            "n_layer_cross_k": {1: "n_audio", 2: "T"},
-            "n_layer_cross_v": {1: "n_audio", 2: "T"},
+            "n_layer_cross_k": {1: "n_audio", 2: "T_encoder"},
+            "n_layer_cross_v": {1: "n_audio", 2: "T_encoder"},
         },
+        **export_options,
     )
 
     encoder_meta_data = {
@@ -622,6 +621,7 @@ def main():
             "n_layer_cross_k": {1: "n_audio", 2: "T"},
             "n_layer_cross_v": {1: "n_audio", 2: "T"},
         },
+        **export_options,
     )
 
     if "large" in args.model:

@@ -53,6 +53,11 @@ def get_parser():
             ],
         # fmt: on
     )
+    parser.add_argument(
+        "--encoder-frames",
+        type=int,
+        help="Fixed mel frames, e.g. 1200 for 12 seconds. Defaults to the checkpoint context.",
+    )
     return parser
 
 
@@ -174,7 +179,7 @@ def modified_audio_encoder_forward(self: AudioEncoder, x: torch.Tensor):
             x.shape[2] == self.positional_embedding.shape[1]
         ), f"incorrect audio shape: {x.shape}, {self.positional_embedding.shape}"
         assert (
-            x.shape[1] == self.positional_embedding.shape[0]
+            x.shape[1] <= self.positional_embedding.shape[0]
         ), f"incorrect audio shape: {x.shape}, {self.positional_embedding.shape}"
         x = (x + self.positional_embedding[: x.shape[1]]).to(x.dtype)
 
@@ -499,8 +504,7 @@ def main():
                 You can use the following command to do that:
 
                 wget -O medium-aishell.pt https://huggingface.co/yuekai/icefall_asr_aishell_whisper/resolve/main/exp_medium/whisper-medium-aishell1-epoch-10-avg-4.pt
-            """
-            )
+            """)
         model = whisper.load_model(filename)
     else:
         model = whisper.load_model(name)
@@ -536,26 +540,15 @@ def main():
 
     model.eval()
     print(model.dims)
-    audio = torch.rand(16000 * 2)
-    audio = whisper.pad_or_trim(audio)
-    assert audio.shape == (16000 * 30,), audio.shape
-
-    if args.model in ("distil-large-v3", "distil-large-v3.5"):
-        n_mels = 128
-    elif args.model in (
-        "large",
-        "large-v3",
-        "turbo",
-    ):
-        n_mels = 128
-    else:
-        n_mels = 80
-
-    mel = (
-        whisper.log_mel_spectrogram(audio, n_mels=n_mels).to(model.device).unsqueeze(0)
-    )
     batch_size = 1
-    assert mel.shape == (batch_size, n_mels, 30 * 100), mel.shape
+    frames = (
+        args.encoder_frames
+        if args.encoder_frames is not None
+        else 2 * model.dims.n_audio_ctx
+    )
+    if not 0 < frames <= 2 * model.dims.n_audio_ctx:
+        raise ValueError("encoder-frames must fit the checkpoint position table")
+    mel = torch.randn(batch_size, model.dims.n_mels, frames, device=model.device)
 
     encoder = AudioEncoderTensorCache(model.encoder, model.decoder)
 
@@ -597,7 +590,7 @@ def main():
         "version": "1",
         "maintainer": "k2-fsa",
         "n_mels": model.dims.n_mels,
-        "n_audio_ctx": model.dims.n_audio_ctx,
+        "n_audio_ctx": (frames + 1) // 2,
         "n_audio_state": model.dims.n_audio_state,
         "n_audio_head": model.dims.n_audio_head,
         "n_audio_layer": model.dims.n_audio_layer,

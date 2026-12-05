@@ -210,9 +210,9 @@ def main():
         torch_model.is_multilingual, num_languages=torch_model.num_languages
     )
 
-    mel = compute_feat(args.wav).numpy()
-    print(mel.shape)  # (1, 80. 3000)
     model = OnnxModel(f"./{args.model}-encoder.onnx", f"./{args.model}-decoder.onnx")
+    _, n_mels, frames = model.encoder.get_inputs()[0].shape
+    mel = compute_feat(args.wav, frames=frames, n_mels=n_mels).numpy()
 
     sot_sequence = list(tokenizer.sot_sequence) + [tokenizer.no_timestamps]
 

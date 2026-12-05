@@ -14,9 +14,9 @@ Built for every offline model family the fork's search runs on: the CTC
 models (zipformer, NeMo, WeNet, w2v-BERT, Dolphin, MedASR, FireRed,
 TeleSpeech, TDNN), the zipformer transducer, and NeMo RNN-T and TDT. Not
 for an omnilingual CTC model, whose input is raw samples (the option is
-an error there), nor for the attention encoder-decoder families (Whisper,
-Moonshine, Canary and the like), whose decoders attend to every encoder
-frame. A LiteRT `.tflite` model windows itself with the same scheduler
+an error there). ONNX Whisper also supports windows. Moonshine, Canary
+and the other attention encoder-decoder families still encode whole
+utterances. A LiteRT `.tflite` model windows itself with the same scheduler
 and blend (see [LiteRT](#litert-models)).
 
 The generic encoder (the shared path for the models other than LiteRT)
@@ -32,6 +32,33 @@ transcript for an export whose results depend on the batch
 
 The options are on the C++ configuration and the command-line programs
 only, like the fork's other options.
+
+## Whisper
+
+With `--encoder.window.seconds=12 --encoder.window.overlap=3`, ONNX
+Whisper encodes overlapping windows and joins the keys and values of
+each decoder layer on the 20 ms encoder grid. One autoregressive search
+reads the joined memory. The offline parallel driver can encode ahead,
+batch equal-length windows and hand the results to its search threads.
+Whisper has no encoder padding mask, so windows of different padded
+lengths run separately. Short recordings use their actual length plus
+the configured EOT tail, up to the window length.
+
+The window must fit the encoder's trained position table.
+`scripts/whisper/export-onnx.py --model turbo --checkpoint MODEL.pt`
+reads the mel count and audio context from an OpenAI-format checkpoint.
+A fixed-shape
+ONNX encoder can be paired with a decoder whose cross-attention time
+dimension is dynamic. Fixed QNN and Ascend model pairs can be exported
+for shorter clips with their exporter's `--encoder-frames=1200`; the
+decoder in those pairs expects the compiled cross-attention length.
+The Pixel LiteRT runner currently loads w2v-BERT CTC graphs.
+
+The memory can exceed the encoder's training length. Each window reuses
+the encoder's local positions, and Whisper's decoder still has its own
+text context limit. In a 44.76 s concatenation of four Korean sentences,
+Turbo with 12 s windows and cut weighting skipped the two middle
+sentences. Segment timestamp tokens cover only the first 30 seconds.
 
 ## What it is for
 

@@ -27,7 +27,7 @@ def load_audio(filename: str) -> Tuple[np.ndarray, int]:
     return samples, sample_rate
 
 
-def compute_feat(filename: str):
+def compute_feat(filename: str, frames: int = 3000, n_mels: int = 80):
     wave, sample_rate = load_audio(filename)
     if sample_rate != 16000:
         import librosa
@@ -35,11 +35,10 @@ def compute_feat(filename: str):
         wave = librosa.resample(wave, orig_sr=sample_rate, target_sr=16000)
         sample_rate = 16000
 
-    audio = whisper.pad_or_trim(wave)
-    assert audio.shape == (16000 * 30,), audio.shape
+    audio = whisper.pad_or_trim(wave, length=frames * whisper.audio.HOP_LENGTH)
 
-    mel = whisper.log_mel_spectrogram(audio, n_mels=80).unsqueeze(0)
-    assert mel.shape == (1, 80, 3000), mel.shape
+    mel = whisper.log_mel_spectrogram(audio, n_mels=n_mels).unsqueeze(0)
+    assert mel.shape == (1, n_mels, frames), mel.shape
 
     return mel
 

@@ -111,7 +111,8 @@ class OfflineWhisperModel::Impl {
     InitCudaIOBinding();
   }
 
-  std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features) {
+  std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features,
+                                                   bool host = false) {
     std::vector<Ort::Value> encoder_out;
 
     if (use_cuda_iobinding_) {
@@ -124,8 +125,9 @@ class OfflineWhisperModel::Impl {
       Ort::IoBinding binding(*encoder_sess_);
       binding.BindInput(encoder_input_names_ptr_[0], features);
 
-      binding.BindOutput(encoder_output_names_ptr_[0], *cuda_mem_info_);
-      binding.BindOutput(encoder_output_names_ptr_[1], *cuda_mem_info_);
+      const auto &dest = host ? cpu_mem_info_ : *cuda_mem_info_;
+      binding.BindOutput(encoder_output_names_ptr_[0], dest);
+      binding.BindOutput(encoder_output_names_ptr_[1], dest);
 
       binding.SynchronizeInputs();
       encoder_sess_->Run(Ort::RunOptions{nullptr}, binding);
@@ -273,6 +275,35 @@ class OfflineWhisperModel::Impl {
   int32_t VocabSize() const { return n_vocab_; }
 
   int32_t FeatureDim() const { return n_mels_; }
+  int32_t MaxEncoderFrames() const {
+    return fixed_frames_ > 0 ? fixed_frames_ : 2 * audio_ctx_;
+  }
+  int32_t FixedEncoderFrames() const { return fixed_frames_; }
+  bool CanBatchEncoder() const { return batch_encoder_; }
+  bool DynamicCrossAttention() const { return dynamic_cross_attention_; }
+  int32_t DecoderLayers() const { return n_text_layer_; }
+
+  Ort::Value ToDecoderDevice(Ort::Value host) const {
+#if ORT_API_VERSION >= 23
+    if (use_cuda_iobinding_) {
+      Ort::ThrowOnError(
+          Ort::GetApi().SetCurrentGpuDeviceId(cuda_provider_info_.device_id));
+      auto shape = host.GetTensorTypeAndShapeInfo().GetShape();
+      auto device = Ort::Value::CreateTensor<float>(*cuda_allocator_,
+                                                    shape.data(), shape.size());
+      const OrtValue *src[] = {host};
+      OrtValue *dst[] = {device};
+      auto status = Ort::GetApi().CopyTensors(env_, src, dst, nullptr, 1);
+      if (!status) return device;
+      // Older CUDA EP implementations can lack an environment transfer.
+      // BindInput also accepts the host value and transfers it during Run.
+      if (Ort::GetApi().GetErrorCode(status) != ORT_NOT_IMPLEMENTED)
+        Ort::ThrowOnError(status);
+      Ort::GetApi().ReleaseStatus(status);
+    }
+#endif
+    return host;
+  }
 
   int32_t Translate() const { return translate_; }
 
@@ -357,6 +388,12 @@ class OfflineWhisperModel::Impl {
 
     Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
     SHERPA_ONNX_READ_META_DATA(n_mels_, "n_mels");
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(audio_ctx_, "n_audio_ctx", 1500);
+    const auto shape = encoder_sess_->GetInputTypeInfo(0)
+                           .GetTensorTypeAndShapeInfo()
+                           .GetShape();
+    fixed_frames_ = std::max<int64_t>(0, shape.at(2));
+    batch_encoder_ = shape.at(0) < 0;
     SHERPA_ONNX_READ_META_DATA(n_text_layer_, "n_text_layer");
     SHERPA_ONNX_READ_META_DATA(n_text_ctx_, "n_text_ctx");
     SHERPA_ONNX_READ_META_DATA(n_text_state_, "n_text_state");
@@ -407,6 +444,14 @@ class OfflineWhisperModel::Impl {
 
     GetInputNames(decoder_sess_.get(), &decoder_input_names_,
                   &decoder_input_names_ptr_);
+    dynamic_cross_attention_ = decoder_sess_->GetInputTypeInfo(3)
+                                       .GetTensorTypeAndShapeInfo()
+                                       .GetShape()
+                                       .at(2) < 0 &&
+                               decoder_sess_->GetInputTypeInfo(4)
+                                       .GetTensorTypeAndShapeInfo()
+                                       .GetShape()
+                                       .at(2) < 0;
 
     GetOutputNames(decoder_sess_.get(), &decoder_output_names_,
                    &decoder_output_names_ptr_);
@@ -436,6 +481,10 @@ class OfflineWhisperModel::Impl {
       cuda_mem_info_ = std::make_unique<Ort::MemoryInfo>(
           "Cuda", OrtDeviceAllocator, cuda_provider_info_.device_id,
           OrtMemTypeDefault);
+#if ORT_API_VERSION >= 23
+      cuda_allocator_ =
+          std::make_unique<Ort::Allocator>(*decoder_sess_, *cuda_mem_info_);
+#endif
     }
   }
 
@@ -451,6 +500,7 @@ class OfflineWhisperModel::Impl {
 
   std::unique_ptr<Ort::Session> encoder_sess_;
   std::unique_ptr<Ort::Session> decoder_sess_;
+  std::unique_ptr<Ort::Allocator> cuda_allocator_;
 
   std::vector<std::string> encoder_input_names_;
   std::vector<const char *> encoder_input_names_ptr_;
@@ -471,6 +521,10 @@ class OfflineWhisperModel::Impl {
 
   // model meta data
   int32_t n_mels_ = 80;
+  int32_t fixed_frames_ = 0;
+  int32_t audio_ctx_ = 1500;
+  bool batch_encoder_ = false;
+  bool dynamic_cross_attention_ = false;
   int32_t n_text_layer_ = 0;
   int32_t n_text_ctx_ = 0;
   int32_t n_text_state_ = 0;
@@ -592,6 +646,29 @@ int32_t OfflineWhisperModel::TextCtx() const { return impl_->TextCtx(); }
 int32_t OfflineWhisperModel::VocabSize() const { return impl_->VocabSize(); }
 
 int32_t OfflineWhisperModel::FeatureDim() const { return impl_->FeatureDim(); }
+
+int32_t OfflineWhisperModel::MaxEncoderFrames() const {
+  return impl_->MaxEncoderFrames();
+}
+int32_t OfflineWhisperModel::FixedEncoderFrames() const {
+  return impl_->FixedEncoderFrames();
+}
+bool OfflineWhisperModel::CanBatchEncoder() const {
+  return impl_->CanBatchEncoder();
+}
+bool OfflineWhisperModel::DynamicCrossAttention() const {
+  return impl_->DynamicCrossAttention();
+}
+int32_t OfflineWhisperModel::DecoderLayers() const {
+  return impl_->DecoderLayers();
+}
+Ort::Value OfflineWhisperModel::ToDecoderDevice(Ort::Value host) const {
+  return impl_->ToDecoderDevice(std::move(host));
+}
+std::pair<Ort::Value, Ort::Value> OfflineWhisperModel::ForwardEncoderOnHost(
+    Ort::Value features) const {
+  return impl_->ForwardEncoder(std::move(features), true);
+}
 
 int32_t OfflineWhisperModel::Translate() const { return impl_->Translate(); }
 

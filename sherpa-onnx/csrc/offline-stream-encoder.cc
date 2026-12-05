@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <memory>
 #include <numeric>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,7 +69,8 @@ OfflineStreamEncoder::OfflineStreamEncoder(OfflineEncoderAdapter adapter,
   for (float seconds : lengths) lengths_.push_back(frames(seconds));
   if (config.pad_to > 0) pad_to_ = frames(config.pad_to);
   if ((!lengths_.empty() || pad_to_ > 0) &&
-      (!adapter_.batch || !adapter_.pads_past_longest)) {
+      ((!adapter_.batch && !adapter_.batch_equal_lengths) ||
+       !adapter_.pads_past_longest)) {
     SHERPA_ONNX_LOGE(
         "--encoder.lengths and --encoder.pad-to need a model whose encoder "
         "masks padding past the longest input of a batch; this one %s",
@@ -84,7 +86,8 @@ OfflineStreamEncoder::OfflineStreamEncoder(OfflineEncoderAdapter adapter,
     SHERPA_ONNX_EXIT(-1);
   }
   schedule_ = ScheduleInUnits(config_, frame_seconds);
-  schedule_.window = PaddedLength(schedule_.window);
+  if (!adapter_.fixed_input_frames)
+    schedule_.window = PaddedLength(schedule_.window);
   if (schedule_.window - schedule_.min_overlap < adapter_.subsampling_factor) {
     SHERPA_ONNX_LOGE(
         "--encoder.window.overlap leaves less than one output frame between "
@@ -105,6 +108,7 @@ OfflineStreamEncoder::OfflineStreamEncoder(OfflineEncoderAdapter adapter,
 }
 
 int32_t OfflineStreamEncoder::PaddedLength(int32_t num_frames) const {
+  if (adapter_.fixed_input_frames > 0) return adapter_.fixed_input_frames;
   auto fits = std::lower_bound(lengths_.begin(), lengths_.end(), num_frames);
   if (fits != lengths_.end()) return *fits;
   if (pad_to_ > 0) return (num_frames + pad_to_ - 1) / pad_to_ * pad_to_;
@@ -127,7 +131,14 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
   std::vector<Segment> segments;
   for (int32_t i = 0; i != static_cast<int32_t>(todo.size()); ++i) {
     std::vector<float> f = todo[i]->GetFrames();
-    const auto num_frames = static_cast<int32_t>(f.size() / feat_dim);
+    int32_t audio_frames = f.size() / feat_dim;
+    int32_t num_frames = audio_frames;
+    if (adapter_.input_extent) {
+      std::tie(audio_frames, num_frames) = adapter_.input_extent(audio_frames);
+      f.resize(static_cast<size_t>(audio_frames) * feat_dim);
+      f.resize(static_cast<size_t>(num_frames) * feat_dim,
+               adapter_.padding_value);
+    }
     std::vector<int32_t> starts = {0};
     if (Windowed() && num_frames > schedule_.window) {
       // Per frame, the sum of its features: low means quiet.
@@ -147,11 +158,12 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
                            grid, (kEdgeMarginFrames + 2 * context) * grid);
     }
     if (starts.size() == 1) {
-      Normalize(f.data(), num_frames, feat_dim);
+      if (audio_frames) Normalize(f.data(), audio_frames, feat_dim);
       segments.push_back({i, 0, std::move(f), num_frames});
       continue;
     }
-    if (per_utterance) Normalize(f.data(), num_frames, feat_dim);
+    if (per_utterance && audio_frames)
+      Normalize(f.data(), audio_frames, feat_dim);
     for (int32_t start : starts) {
       const int32_t frames = std::min(schedule_.window, num_frames - start);
       const float *begin = f.data() + static_cast<size_t>(start) * feat_dim;
@@ -159,7 +171,9 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
                 std::vector<float>(
                     begin, begin + static_cast<size_t>(frames) * feat_dim),
                 frames};
-      if (!per_utterance) Normalize(s.features.data(), frames, feat_dim);
+      int32_t speech = std::min(frames, audio_frames - start);
+      if (!per_utterance && speech > 0)
+        Normalize(s.features.data(), speech, feat_dim);
       segments.push_back(std::move(s));
     }
   }
@@ -208,7 +222,18 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     outputs.push_back(
         std::make_shared<EncoderOutputBatch>(std::move(out[0]), out[1]));
   };
-  if (adapter_.batch) {
+  if (adapter_.batch_equal_lengths) {
+    for (size_t first = 0; first < segments.size();) {
+      size_t end = first + 1;
+      while (adapter_.batch && end < segments.size() &&
+             end - first < static_cast<size_t>(n) &&
+             PaddedLength(segments[end].num_frames) ==
+                 PaddedLength(segments[first].num_frames))
+        ++end;
+      run(first, end);
+      first = end;
+    }
+  } else if (adapter_.batch) {
     run(0, segments.size());
   } else {
     for (size_t k = 0; k != segments.size(); ++k) run(k, k + 1);
