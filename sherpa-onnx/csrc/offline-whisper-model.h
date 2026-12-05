@@ -45,6 +45,16 @@ class OfflineWhisperModel {
    *                     (n_text_layer, N, n_audio_ctx, n_text_state)
    */
   std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features) const;
+  // For stitching encoder outputs with WindowBlend on the host.
+  std::pair<Ort::Value, Ort::Value> ForwardEncoderOnHost(
+      Ort::Value features) const;
+  int32_t MaxEncoderFrames() const;
+  int32_t FixedEncoderFrames() const;
+  bool CanBatchEncoder() const;
+  bool DynamicCrossAttention() const;
+  int32_t DecoderLayers() const;
+  // Upload a stitched CPU cache once when decoder I/O binding uses CUDA.
+  Ort::Value ToDecoderDevice(Ort::Value host) const;
 
   /** Run the decoder model.
    *

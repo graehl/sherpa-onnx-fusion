@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "onnxruntime_cxx_api.h"  // NOLINT
@@ -45,6 +46,13 @@ struct OfflineEncoderAdapter {
   // What the output holds, for blending windows.
   WindowBlend::Rows rows = WindowBlend::Rows::kHidden;
   OrtAllocator *allocator = nullptr;
+  // Some attention models need normalized silence after the recording.
+  // Returns (audio frames to keep, total frames including that silence).
+  std::function<std::pair<int32_t, int32_t>(int32_t)> input_extent;
+  // Unmasked attention must not see extra silence just because another
+  // item is longer. Batch only items of the same padded input length.
+  bool batch_equal_lengths = false;
+  int32_t fixed_input_frames = 0;
 };
 
 // Runs an offline model's encoder for streams and keeps each stream's

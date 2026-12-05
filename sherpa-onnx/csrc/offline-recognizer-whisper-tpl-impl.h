@@ -65,6 +65,13 @@ class OfflineRecognizerWhisperTplImpl : public OfflineRecognizerImpl {
 
  private:
   void Init() {
+    if (config_.model_config.encoder.window.Enabled()) {
+      SHERPA_ONNX_LOGE(
+          "Whisper stitching requires a decoder that accepts "
+          "variable cross-attention length. QNN and Ascend "
+          "compiled encoder/decoder pairs use fixed lengths.");
+      SHERPA_ONNX_EXIT(-1);
+    }
     // tokens.txt from whisper is base64 encoded, so we need to decode it
     symbol_table_.ApplyBase64Decode();
 
