@@ -318,6 +318,7 @@ Batch ReadBatch(sherpa_onnx::OfflineRecognizer *recognizer,
     }
     *duration += samples.size() / static_cast<float>(sampling_rate);
     auto s = recognizer->CreateStream();
+    s->SetOption("utt_id", wav_filename);
     s->AcceptWaveform(sampling_rate, samples.data(), samples.size());
 
     ss.push_back(std::move(s));

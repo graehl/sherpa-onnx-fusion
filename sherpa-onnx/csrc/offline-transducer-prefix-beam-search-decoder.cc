@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -50,6 +51,9 @@ FusionConfig StreamingFusionConfig(const FusionConfig &config) {
         "streaming search");
     streaming.trace_survival = false;
   }
+  if (!streaming.trace_nbest_out.empty()) {
+    streaming.trace_nbest_out.clear();
+  }
   return streaming;
 }
 
@@ -62,7 +66,8 @@ int32_t UnknownTokenAsBlank(const FusionConfig &config,
 
 TransducerFusion::TransducerFusion(const FusionConfig &config,
                                    const SymbolTable &symbol_table,
-                                   int32_t blank_id, int32_t vocab_size)
+                                   int32_t blank_id, int32_t vocab_size,
+                                   int32_t max_active)
     : vocabulary_(MakeCtcSearchVocabulary(symbol_table, blank_id,
                                           ScorersWantLowercase(config))),
       scorers_(CreateScorers(config.scorers)) {
@@ -76,6 +81,10 @@ TransducerFusion::TransducerFusion(const FusionConfig &config,
   if (config.trace_survival) {
     survival_ = std::make_unique<TransducerSurvivalSummary>();
   }
+  if (!config.trace_nbest_out.empty()) {
+    trace_writer_ =
+        std::make_unique<FusionTraceWriter>(config, max_active, symbol_table);
+  }
 }
 
 void TransducerFusion::RecordSurvival(
@@ -85,6 +94,17 @@ void TransducerFusion::RecordSurvival(
   for (size_t i = 0; i != searches.size(); ++i) {
     survival_->Record(*searches[i],
                       results[i].empty() ? nullptr : &results[i][0]);
+  }
+}
+
+void TransducerFusion::RecordTrace(
+    const std::vector<TransducerPrefixSearch *> &searches,
+    const std::vector<std::vector<TransducerPrefixHypothesis>> &results,
+    const std::vector<std::string> &utt_ids) const {
+  if (trace_writer_ == nullptr) return;
+  for (size_t i = 0; i != searches.size(); ++i) {
+    const std::string &id = i < utt_ids.size() ? utt_ids[i] : std::string();
+    trace_writer_->RecordTransducer(id, *searches[i], results[i]);
   }
 }
 
@@ -151,7 +171,7 @@ OfflineTransducerPrefixBeamSearchDecoder::
       options_(MakeTransducerPrefixSearchOptions(
           config, max_active, TransducerTopology::kOneSymbolPerFrame,
           model->ContextSize())),
-      fusion_(config, symbol_table, 0, model->VocabSize()),
+      fusion_(config, symbol_table, 0, model->VocabSize(), max_active),
       blank_penalty_(blank_penalty) {
   options_.blank_like_token = UnknownTokenAsBlank(config, symbol_table);
 }
@@ -159,7 +179,7 @@ OfflineTransducerPrefixBeamSearchDecoder::
 std::vector<OfflineTransducerDecoderResult>
 OfflineTransducerPrefixBeamSearchDecoder::Decode(
     Ort::Value encoder_out, Ort::Value encoder_out_length,
-    OfflineStream ** /*ss = nullptr*/, int32_t /*n = 0*/) {
+    OfflineStream **ss /* = nullptr */, int32_t n /* = 0 */) {
   auto shape = encoder_out.GetTensorTypeAndShapeInfo().GetShape();
   int32_t batch_size = static_cast<int32_t>(shape[0]);
   int32_t max_frames = static_cast<int32_t>(shape[1]);
@@ -217,9 +237,17 @@ OfflineTransducerPrefixBeamSearchDecoder::Decode(
   }
   // The scorers' end-of-input calls serve the whole batch at once.
   std::vector<TransducerPrefixSearch *> pointers;
-  for (const auto &search : searches) pointers.push_back(search.get());
-  auto finished = TransducerPrefixSearch::FinishTogether(pointers, 1);
+  std::vector<std::string> utt_ids;
+  for (int32_t b = 0; b != batch_size; ++b) {
+    pointers.push_back(searches[b].get());
+    utt_ids.push_back((ss != nullptr && b < n && ss[b] != nullptr)
+                          ? ss[b]->GetOption("utt_id")
+                          : std::string());
+  }
+  auto finished =
+      TransducerPrefixSearch::FinishTogether(pointers, fusion_.TraceNbest());
   fusion_.RecordSurvival(pointers, finished);
+  fusion_.RecordTrace(pointers, finished, utt_ids);
   for (int32_t b = 0; b != batch_size; ++b) {
     ans[b] = ToResult(std::move(finished[b]));
   }
@@ -233,7 +261,8 @@ OfflineTransducerPrefixBeamSearchNeMoDecoder::
         float blank_penalty)
     : config_(config),
       max_active_(max_active),
-      fusion_(config, symbol_table, model->VocabSize() - 1, model->VocabSize()),
+      fusion_(config, symbol_table, model->VocabSize() - 1, model->VocabSize(),
+              max_active),
       blank_penalty_(blank_penalty),
       calls_(std::make_unique<NeMoTransducerCalls>()) {
   calls_->run_decoder = [model](Ort::Value tokens,
@@ -262,7 +291,7 @@ OfflineTransducerPrefixBeamSearchNeMoDecoder::
 std::vector<OfflineTransducerDecoderResult>
 OfflineTransducerPrefixBeamSearchNeMoDecoder::Decode(
     Ort::Value encoder_out, Ort::Value encoder_out_length,
-    OfflineStream ** /*ss = nullptr*/, int32_t /*n = 0*/) {
+    OfflineStream **ss /* = nullptr */, int32_t n /* = 0 */) {
   auto shape = encoder_out.GetTensorTypeAndShapeInfo().GetShape();
   int32_t batch_size = static_cast<int32_t>(shape[0]);
   int32_t max_frames = static_cast<int32_t>(shape[1]);
@@ -273,6 +302,7 @@ OfflineTransducerPrefixBeamSearchNeMoDecoder::Decode(
   std::vector<std::unique_ptr<NeMoTransducerPrefixSegment>> segments;
   std::vector<TransducerPrefixSearch *> searches;
   std::vector<int32_t> utterance;
+  std::vector<std::string> utt_ids;
   for (int32_t b = 0; b != batch_size; ++b) {
     int32_t num_frames = static_cast<int32_t>(LengthAt(encoder_out_length, b));
     if (num_frames == 0) continue;
@@ -283,10 +313,15 @@ OfflineTransducerPrefixBeamSearchNeMoDecoder::Decode(
         encoder_dim);
     searches.push_back(segments.back()->Search());
     utterance.push_back(b);
+    utt_ids.push_back((ss != nullptr && b < n && ss[b] != nullptr)
+                          ? ss[b]->GetOption("utt_id")
+                          : std::string());
   }
   // The scorers' end-of-input calls serve the whole batch at once.
-  auto finished = TransducerPrefixSearch::FinishTogether(searches, 1);
+  auto finished =
+      TransducerPrefixSearch::FinishTogether(searches, fusion_.TraceNbest());
   fusion_.RecordSurvival(searches, finished);
+  fusion_.RecordTrace(searches, finished, utt_ids);
   for (size_t i = 0; i != finished.size(); ++i) {
     ans[utterance[i]] = ToResult(std::move(finished[i]));
   }
