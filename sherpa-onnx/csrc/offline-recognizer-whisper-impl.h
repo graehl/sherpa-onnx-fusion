@@ -136,19 +136,16 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
 
     model_->NormalizeFeatures(f.data(), num_frames, feat_dim);
 
-    // note that 1000 is an experience-value.
-    // You can replace 1000 by other values, say, 100.
-    //
-    // Since we have removed the 30 seconds constraint, we need
-    // tail_padding_frames so that whisper is able to detect the eot token.
-    int32_t tail_padding_frames = 1000;
-
-    if (config_.model_config.whisper.tail_paddings > 0) {
-      tail_padding_frames = config_.model_config.whisper.tail_paddings;
+    // Leave enough silence for EOT without encoding ten extra seconds on CPU.
+    int32_t tail_padding_frames = config_.model_config.whisper.tail_paddings;
+    if (tail_padding_frames <= 0) {
+      tail_padding_frames = config_.model_config.provider == "cpu"
+                                ? (model_->IsMultiLingual() ? 300 : 50)
+                                : 1000;
     }
 
     int32_t actual_frames =
-        std::min(num_frames + tail_padding_frames, max_num_frames);
+        num_frames + std::min(tail_padding_frames, max_num_frames - num_frames);
 
     std::array<int64_t, 3> shape{1, actual_frames, feat_dim};
 
