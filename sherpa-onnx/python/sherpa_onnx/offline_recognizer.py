@@ -1496,6 +1496,9 @@ class OfflineRecognizer(object):
         hr_dict_dir: str = "",
         hr_rule_fsts: str = "",
         hr_lexicon: str = "",
+        max_active_paths: int = 4,
+        fusion: Optional[FusionConfig] = None,
+        options_json: str = "",
     ):
         """
         Please refer to
@@ -1562,7 +1565,13 @@ class OfflineRecognizer(object):
           num_threads:
             Number of threads for neural network computation.
           decoding_method:
-            Valid values: greedy_search.
+            Use greedy_search or, for ONNX text decoding, prefix_beam_search.
+          max_active_paths:
+            Maximum number of hypotheses retained by prefix_beam_search.
+          fusion:
+            Scorers and pruning settings for prefix_beam_search.
+          options_json:
+            Additional recognizer options applied after the typed fields.
           debug:
             True to show debug messages.
           provider:
@@ -1612,6 +1621,9 @@ class OfflineRecognizer(object):
             feat_config=feat_config,
             model_config=model_config,
             decoding_method=decoding_method,
+            max_active_paths=max_active_paths,
+            fusion=_fusion_or_default(fusion),
+            options_json=options_json,
             rule_fsts=rule_fsts,
             rule_fars=rule_fars,
             hr=HomophoneReplacerConfig(
