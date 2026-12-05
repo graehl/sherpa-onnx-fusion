@@ -204,6 +204,17 @@ class TestWhisperFusion(unittest.TestCase):
                     "할",
                 )
 
+            # The higher-acoustic branch keeps emitting token 2 and assigns
+            # negligible probability to EOT. Reaching the token cap must not
+            # let it finish for free and beat the lower-probability real EOT.
+            logits[2, eot] = -40
+            logits[2, 2] = 0
+            model = onnx.load(root / "decoder.onnx")
+            scores = next(w for w in model.graph.initializer if w.name == "scores")
+            scores.CopyFrom(numpy_helper.from_array(logits, "scores"))
+            onnx.save(model, root / "decoder.onnx")
+            self.assertEqual(decode(), "할")
+
 
 if __name__ == "__main__":
     unittest.main()
