@@ -53,6 +53,10 @@ struct OfflineEncoderAdapter {
   // item is longer. Batch only items of the same padded input length.
   bool batch_equal_lengths = false;
   int32_t fixed_input_frames = 0;
+  // As encode, with each item's absolute start on the encoder output grid.
+  std::function<std::vector<Ort::Value>(Ort::Value, Ort::Value,
+                                        std::vector<int64_t>)>
+      encode_at;
 };
 
 // Runs an offline model's encoder for streams and keeps each stream's
