@@ -24,7 +24,8 @@ std::pair<int32_t, int32_t> WhisperInputExtent(const OfflineWhisperModel &model,
   int32_t tail = config.whisper.tail_paddings;
   if (tail <= 0) tail = model.IsMultiLingual() ? 300 : 50;
   if (!config.encoder.window.Enabled()) {
-    const int32_t max_audio = limit - std::min(50, limit / 2);
+    const int32_t max_audio =
+        model.FixedEncoderFrames() ? limit : limit - std::min(50, limit / 2);
     if (frames > max_audio) {
       SHERPA_ONNX_LOGE(
           "Whisper truncating %d frames to %d; set --encoder.window.seconds "
@@ -67,6 +68,7 @@ std::unique_ptr<OfflineStreamEncoder> MakeWhisperStreamEncoder(
   adapter.subsampling_factor = 2;
   adapter.fixed_input_frames = model->FixedEncoderFrames();
   adapter.batch = model->CanBatchEncoder();
+  adapter.max_batch_size = model->FixedEncoderBatch();
   adapter.batch_equal_lengths = true;
   adapter.input_extent = [model, &config](int32_t n) {
     return WhisperInputExtent(*model, config, n);

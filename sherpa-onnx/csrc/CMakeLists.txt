@@ -401,7 +401,7 @@ if(SHERPA_ONNX_ENABLE_KENLM)
 endif()
 
 if(SHERPA_ONNX_ENABLE_LITERT)
-  list(APPEND sources offline-w2v-bert-ctc-litert-model.cc)
+  list(APPEND sources offline-w2v-bert-ctc-litert-model.cc offline-whisper-litert-encoder.cc)
 endif()
 
 # Always static build

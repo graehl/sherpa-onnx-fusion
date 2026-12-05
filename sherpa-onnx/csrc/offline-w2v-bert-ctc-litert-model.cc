@@ -26,22 +26,11 @@
 #include "litert/c/litert_options.h"
 #include "litert/c/litert_tensor_buffer.h"
 #include "litert/c/litert_tensor_buffer_requirements.h"
+#include "sherpa-onnx/csrc/litert-signature.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-encoder-window.h"
 #include "sherpa-onnx/csrc/offline-w2v-bert-ctc-model.h"
 #include "sherpa-onnx/csrc/text-utils.h"
-
-// LiteRT's C API reports failure by status; none of these calls can be
-// recovered from, so each failure names its call and ends the program.
-#define SHERPA_ONNX_LITERT_OK(call)                                 \
-  do {                                                              \
-    LiteRtStatus litert_status = (call);                            \
-    if (litert_status != kLiteRtStatusOk) {                         \
-      SHERPA_ONNX_LOGE("LiteRT call failed with status %d: %s",     \
-                       static_cast<int32_t>(litert_status), #call); \
-      SHERPA_ONNX_EXIT(-1);                                         \
-    }                                                               \
-  } while (0)
 
 namespace sherpa_onnx {
 
@@ -62,49 +51,17 @@ constexpr const char *kLogProbOutputNames[] = {"log_probs",
 enum Input { kFeatures = 0, kLengths = 1 };
 enum Output { kLogits = 0, kLogitsLengths = 1 };
 
-// One input or output of a signature, with the buffer it is run on.
-struct Port {
-  LiteRtTensorBuffer buffer = nullptr;
-  LiteRtRankedTensorType type;
-  LiteRtTensorBufferRequirements requirements = nullptr;
-};
-
-// Locks a tensor buffer for the lifetime of the object.
-class Locked {
- public:
-  Locked(LiteRtTensorBuffer buffer, LiteRtTensorBufferLockMode mode)
-      : buffer_(buffer) {
-    SHERPA_ONNX_LITERT_OK(LiteRtLockTensorBuffer(buffer_, &memory_, mode));
-  }
-  ~Locked() { LiteRtUnlockTensorBuffer(buffer_); }
-  Locked(const Locked &) = delete;
-  Locked &operator=(const Locked &) = delete;
-
-  template <typename T>
-  T *As() const {
-    return static_cast<T *>(memory_);
-  }
-
- private:
-  LiteRtTensorBuffer buffer_;
-  void *memory_ = nullptr;
-};
-
+using litert_internal::Locked;
+using litert_internal::Port;
 // One fixed length of the model: a signature of a compiled .tflite file,
 // with its own buffers. A file of several signatures holds its weights once.
-class FixedLengthGraph {
+class FixedLengthGraph : public litert_internal::Signature {
  public:
   FixedLengthGraph(LiteRtEnvironment env, LiteRtModel model,
                    LiteRtCompiledModel compiled, LiteRtParamIndex signature,
                    const std::string &path)
-      : compiled_(compiled), signature_(signature) {
-    LiteRtSignature handle;
-    SHERPA_ONNX_LITERT_OK(LiteRtGetModelSignature(model, signature, &handle));
-    // Buffers are passed to a run in the signature's order, which need not
-    // be the order of the names here.
-    inputs_ = Ports(env, handle, true, kInputNames, &input_index_);
-    outputs_ = Ports(env, handle, false, kOutputNames, &output_index_,
-                     &kLogProbOutputNames);
+      : Signature(env, model, compiled, signature, kInputNames, kOutputNames,
+                  &kLogProbOutputNames) {
     const auto &features = In(kFeatures).type.layout;
     const auto &logits = Out(kLogits).type.layout;
     const auto is_length = [](const Port &port) {
@@ -138,22 +95,6 @@ class FixedLengthGraph {
           path.c_str(), positions_, out_frames_);
       SHERPA_ONNX_EXIT(-1);
     }
-    for (auto *ports : {&inputs_, &outputs_}) {
-      for (auto &port : *ports) {
-        if (port.type.layout.has_strides) {
-          SHERPA_ONNX_LOGE("LiteRT w2v-BERT needs contiguous tensors: %s",
-                           path.c_str());
-          SHERPA_ONNX_EXIT(-1);
-        }
-        SHERPA_ONNX_LITERT_OK(LiteRtCreateManagedTensorBufferFromRequirements(
-            env, &port.type, port.requirements, &port.buffer));
-      }
-    }
-  }
-  ~FixedLengthGraph() {
-    for (auto *ports : {&inputs_, &outputs_}) {
-      for (auto &port : *ports) LiteRtDestroyTensorBuffer(port.buffer);
-    }
   }
   FixedLengthGraph(const FixedLengthGraph &) = delete;
   FixedLengthGraph &operator=(const FixedLengthGraph &) = delete;
@@ -179,12 +120,7 @@ class FixedLengthGraph {
       Locked in(In(kLengths).buffer, kLiteRtTensorBufferLockModeWrite);
       *in.As<int32_t>() = rows;
     }
-    std::array<LiteRtTensorBuffer, 2> in = {inputs_[0].buffer,
-                                            inputs_[1].buffer};
-    std::array<LiteRtTensorBuffer, 2> out = {outputs_[0].buffer,
-                                             outputs_[1].buffer};
-    SHERPA_ONNX_LITERT_OK(LiteRtRunCompiledModel(
-        compiled_, signature_, in.size(), in.data(), out.size(), out.data()));
+    Invoke();
     Locked lengths(Out(kLogitsLengths).buffer, kLiteRtTensorBufferLockModeRead);
     const int32_t frames = *lengths.As<int32_t>();
     if (frames != (rows + output_stride_ - 1) / output_stride_) {
@@ -206,67 +142,6 @@ class FixedLengthGraph {
   }
 
  private:
-  std::vector<Port> Ports(LiteRtEnvironment env, LiteRtSignature signature,
-                          bool input, const char *const (&names)[2],
-                          std::array<size_t, 2> *index,
-                          const char *const (*other_names)[2] = nullptr) {
-    LiteRtParamIndex n = 0;
-    SHERPA_ONNX_LITERT_OK(input ? LiteRtGetNumSignatureInputs(signature, &n)
-                                : LiteRtGetNumSignatureOutputs(signature, &n));
-    if (n != std::size(names)) {
-      SHERPA_ONNX_LOGE("Expected %d %s in the LiteRT graph, found %d",
-                       static_cast<int32_t>(std::size(names)),
-                       input ? "inputs" : "outputs", static_cast<int32_t>(n));
-      SHERPA_ONNX_EXIT(-1);
-    }
-    std::vector<Port> ports(n);
-    for (LiteRtParamIndex i = 0; i != n; ++i) {
-      const char *name = nullptr;
-      LiteRtTensor tensor;
-      if (input) {
-        SHERPA_ONNX_LITERT_OK(LiteRtGetSignatureInputName(signature, i, &name));
-        SHERPA_ONNX_LITERT_OK(
-            LiteRtGetSignatureInputTensorByIndex(signature, i, &tensor));
-        SHERPA_ONNX_LITERT_OK(LiteRtGetCompiledModelInputBufferRequirements(
-            compiled_, signature_, i, &ports[i].requirements));
-      } else {
-        SHERPA_ONNX_LITERT_OK(
-            LiteRtGetSignatureOutputName(signature, i, &name));
-        SHERPA_ONNX_LITERT_OK(
-            LiteRtGetSignatureOutputTensorByIndex(signature, i, &tensor));
-        SHERPA_ONNX_LITERT_OK(LiteRtGetCompiledModelOutputBufferRequirements(
-            compiled_, signature_, i, &ports[i].requirements));
-      }
-      // The position of name in names, else in other_names.
-      auto position = [name](const char *const(&list)[2]) {
-        auto found =
-            std::find_if(std::begin(list), std::end(list),
-                         [name](auto *s) { return std::strcmp(s, name) == 0; });
-        return found - std::begin(list);
-      };
-      auto at = position(names);
-      if (at == 2 && other_names) at = position(*other_names);
-      if (at == 2) {
-        SHERPA_ONNX_LOGE("Unexpected %s in the LiteRT graph: %s",
-                         input ? "input" : "output", name);
-        SHERPA_ONNX_EXIT(-1);
-      }
-      (*index)[at] = i;
-      SHERPA_ONNX_LITERT_OK(LiteRtGetRankedTensorType(tensor, &ports[i].type));
-    }
-    return ports;
-  }
-
-  const Port &In(Input which) const { return inputs_[input_index_[which]]; }
-  const Port &Out(Output which) const { return outputs_[output_index_[which]]; }
-
-  LiteRtCompiledModel compiled_;
-  LiteRtParamIndex signature_;
-  std::vector<Port> inputs_;   // in the signature's order
-  std::vector<Port> outputs_;  // in the signature's order
-  // Position in inputs_ of each Input; in outputs_ of each Output.
-  std::array<size_t, 2> input_index_ = {0, 1};
-  std::array<size_t, 2> output_index_ = {0, 1};
   int32_t positions_ = 0;  // P, input rows
   int32_t feat_dim_ = 0;   // 160
   int32_t out_frames_ = 0;

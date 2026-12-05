@@ -55,7 +55,9 @@ ONNX encoder can be paired with a decoder whose cross-attention time
 dimension is dynamic. Fixed QNN and Ascend model pairs can be exported
 for shorter clips with their exporter's `--encoder-frames=1200`; the
 decoder in those pairs expects the compiled cross-attention length.
-The Pixel LiteRT runner currently loads w2v-BERT CTC graphs.
+The [LiteRT Whisper encoder](litert-backend.md#whisper) uses fixed
+mel and batch dimensions and takes the absolute position rows as input.
+It supplies the same cross-attention K/V to the ONNX decoder.
 
 Each window uses its absolute start on the 20 ms grid before encoder
 self-attention. It reads checkpoint position rows in range and extends
