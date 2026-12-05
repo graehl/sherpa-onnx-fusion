@@ -123,7 +123,8 @@ and TDT, § Matching the existing decoders).
   cross-attention keys and values before one decode. For example,
   `--encoder.window.seconds=12 --encoder.window.overlap=3` works with
   `sherpa-onnx-offline-parallel --decode-threads=2`. The decoder must
-  accept variable-length cross-attention. The tested Korean Turbo checkpoint
+  accept variable-length cross-attention, and the encoder needs the
+  `position_offset` input for global audio positions. The tested Korean Turbo checkpoint
   skipped speech across windows. See [Whisper windows](topics/chunked-encoding.md#whisper).
 - w2v-BERT CTC models in LiteRT's `.tflite` form
   (`-DSHERPA_ONNX_ENABLE_LITERT=ON`, off by default), including a graph

@@ -111,9 +111,19 @@ class OfflineWhisperModel::Impl {
     InitCudaIOBinding();
   }
 
-  std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features,
-                                                   bool host = false) {
+  std::pair<Ort::Value, Ort::Value> ForwardEncoder(
+      Ort::Value features, bool host = false,
+      std::vector<int64_t> starts = {}) {
     std::vector<Ort::Value> encoder_out;
+    std::array<Ort::Value, 2> inputs{std::move(features), Ort::Value{nullptr}};
+    size_t count = 1;
+    if (HasPositionOffset()) {
+      const int64_t batch = inputs[0].GetTensorTypeAndShapeInfo().GetShape()[0];
+      if (starts.empty()) starts.resize(batch);
+      inputs[1] = Ort::Value::CreateTensor<int64_t>(
+          cpu_mem_info_, starts.data(), starts.size(), &batch, 1);
+      count = 2;
+    }
 
     if (use_cuda_iobinding_) {
       // BindInput can copy tensors before Run() selects the session's device.
@@ -123,7 +133,8 @@ class OfflineWhisperModel::Impl {
       // multiple times in decoder steps. Keep them on GPU to avoid
       // device<->host copies.
       Ort::IoBinding binding(*encoder_sess_);
-      binding.BindInput(encoder_input_names_ptr_[0], features);
+      for (size_t i = 0; i != count; ++i)
+        binding.BindInput(encoder_input_names_ptr_[i], inputs[i]);
 
       const auto &dest = host ? cpu_mem_info_ : *cuda_mem_info_;
       binding.BindOutput(encoder_output_names_ptr_[0], dest);
@@ -135,7 +146,7 @@ class OfflineWhisperModel::Impl {
       encoder_out = binding.GetOutputValues();
     } else {
       encoder_out = encoder_sess_->Run(
-          {}, encoder_input_names_ptr_.data(), &features, 1,
+          {}, encoder_input_names_ptr_.data(), inputs.data(), count,
           encoder_output_names_ptr_.data(), encoder_output_names_ptr_.size());
     }
 
@@ -281,6 +292,10 @@ class OfflineWhisperModel::Impl {
   int32_t FixedEncoderFrames() const { return fixed_frames_; }
   bool CanBatchEncoder() const { return batch_encoder_; }
   bool DynamicCrossAttention() const { return dynamic_cross_attention_; }
+  bool HasPositionOffset() const {
+    return encoder_input_names_.size() == 2 &&
+           encoder_input_names_[1] == "position_offset";
+  }
   int32_t DecoderLayers() const { return n_text_layer_; }
 
   Ort::Value ToDecoderDevice(Ort::Value host) const {
@@ -659,6 +674,9 @@ bool OfflineWhisperModel::CanBatchEncoder() const {
 bool OfflineWhisperModel::DynamicCrossAttention() const {
   return impl_->DynamicCrossAttention();
 }
+bool OfflineWhisperModel::HasPositionOffset() const {
+  return impl_->HasPositionOffset();
+}
 int32_t OfflineWhisperModel::DecoderLayers() const {
   return impl_->DecoderLayers();
 }
@@ -666,8 +684,8 @@ Ort::Value OfflineWhisperModel::ToDecoderDevice(Ort::Value host) const {
   return impl_->ToDecoderDevice(std::move(host));
 }
 std::pair<Ort::Value, Ort::Value> OfflineWhisperModel::ForwardEncoderOnHost(
-    Ort::Value features) const {
-  return impl_->ForwardEncoder(std::move(features), true);
+    Ort::Value features, std::vector<int64_t> starts) const {
+  return impl_->ForwardEncoder(std::move(features), true, std::move(starts));
 }
 
 int32_t OfflineWhisperModel::Translate() const { return impl_->Translate(); }

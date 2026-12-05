@@ -47,7 +47,8 @@ class OfflineWhisperModel {
   std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features) const;
   // For stitching encoder outputs with WindowBlend on the host.
   std::pair<Ort::Value, Ort::Value> ForwardEncoderOnHost(
-      Ort::Value features) const;
+      Ort::Value features, std::vector<int64_t> starts) const;
+  bool HasPositionOffset() const;
   int32_t MaxEncoderFrames() const;
   int32_t FixedEncoderFrames() const;
   bool CanBatchEncoder() const;

@@ -128,14 +128,15 @@ class OnnxModel:
         self,
         mel: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        feed = {self.encoder.get_inputs()[0].name: mel.numpy()}
+        if any(arg.name == "position_offset" for arg in self.encoder.get_inputs()):
+            feed["position_offset"] = np.zeros(mel.shape[0], dtype=np.int64)
         n_layer_cross_k, n_layer_cross_v = self.encoder.run(
             [
                 self.encoder.get_outputs()[0].name,
                 self.encoder.get_outputs()[1].name,
             ],
-            {
-                self.encoder.get_inputs()[0].name: mel.numpy(),
-            },
+            feed,
         )
         return torch.from_numpy(n_layer_cross_k), torch.from_numpy(n_layer_cross_v)
 
