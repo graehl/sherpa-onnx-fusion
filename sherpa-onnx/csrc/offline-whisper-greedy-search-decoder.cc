@@ -167,7 +167,11 @@ OfflineWhisperGreedySearchDecoder::Decode(
 
   int32_t num_possible_tokens =
       num_feature_frames / 100.0 * params.max_tokens_per_second;
-  num_possible_tokens = std::min<int32_t>(num_possible_tokens, n_text_ctx / 2);
+  const int32_t context_limit =
+      num_feature_frames > 3000
+          ? n_text_ctx - static_cast<int32_t>(initial_tokens.size()) - 1
+          : n_text_ctx / 2;
+  num_possible_tokens = std::min(num_possible_tokens, context_limit);
   if (beam_) {
     OfflineWhisperDecoderResult result;
     if (model_->IsMultiLingual())

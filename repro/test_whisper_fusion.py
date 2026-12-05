@@ -36,17 +36,43 @@ class TestWhisperFusion(unittest.TestCase):
             value = helper.make_tensor_value_info
             f, i64 = TensorProto.FLOAT, TensorProto.INT64
             cache_shape = [1, 1, 32, 1]
-            cross_shape = [1, 1, 1, 1]
+            cross_shape = [1, 1, "audio", 1]
+
+            def tensor(name, values):
+                return numpy_helper.from_array(np.array(values, dtype=np.int64), name)
+
+            # A fixed twelve-second encoder and a variable-time decoder.
+            # Select one mel bin of each two frames as a cross-attention row.
             enc = helper.make_graph(
-                [helper.make_node("Identity", ["zero"], [n]) for n in ["k", "v"]],
+                [
+                    helper.make_node(
+                        "Slice", ["mel", "start", "stop", "axes", "steps"], ["rows"]
+                    ),
+                    helper.make_node(
+                        "Transpose", ["rows"], ["time_major"], perm=[0, 2, 1]
+                    ),
+                    helper.make_node("Unsqueeze", ["time_major", "layer_axis"], ["k"]),
+                    helper.make_node("Identity", ["k"], ["v"]),
+                ],
                 "encoder",
-                [value("mel", f, [1, 80, "T"])],
+                [value("mel", f, [1, 80, 1200])],
                 [value(n, f, cross_shape) for n in ["k", "v"]],
-                [numpy_helper.from_array(np.zeros(cross_shape, np.float32), "zero")],
+                [
+                    tensor("start", [0, 0]),
+                    tensor("stop", [1, 1200]),
+                    tensor("axes", [1, 2]),
+                    tensor("steps", [1, 2]),
+                    tensor("layer_axis", [0]),
+                ],
             )
             dec = helper.make_graph(
                 [
-                    helper.make_node("Gather", ["scores", "tokens"], ["logits"]),
+                    helper.make_node("Gather", ["scores", "tokens"], ["acoustic"]),
+                    helper.make_node("Shape", ["cv"], ["dims"]),
+                    helper.make_node("Gather", ["dims", "time_axis"], ["time"]),
+                    helper.make_node("Greater", ["time", "thirty_seconds"], ["long"]),
+                    helper.make_node("Where", ["long", "bonus", "zero"], ["bias"]),
+                    helper.make_node("Add", ["acoustic", "bias"], ["logits"]),
                     helper.make_node("Identity", ["sk"], ["next_k"]),
                     helper.make_node("Identity", ["sv"], ["next_v"]),
                 ],
@@ -57,7 +83,15 @@ class TestWhisperFusion(unittest.TestCase):
                 + [value("offset", i64, [1])],
                 [value("logits", f, [1, "N", 7])]
                 + [value(n, f, cache_shape) for n in ["next_k", "next_v"]],
-                [numpy_helper.from_array(logits, "scores")],
+                [
+                    numpy_helper.from_array(logits, "scores"),
+                    tensor("time_axis", 2),
+                    tensor("thirty_seconds", 1500),
+                    numpy_helper.from_array(
+                        np.array([0, 0, 0, 1, 0, 0, 0], np.float32), "bonus"
+                    ),
+                    numpy_helper.from_array(np.float32(0).reshape(()), "zero"),
+                ],
             )
             for graph in (enc, dec):
                 model = helper.make_model(
@@ -103,6 +137,33 @@ class TestWhisperFusion(unittest.TestCase):
                 out = subprocess.check_output(cmd, text=True)
                 return json.loads(out[out.index('{"lang"') :])["text"]
 
+            self.assertEqual(decode(), "한")
+            with wave.open(str(root / "input.wav"), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", ""))
+                wav.writeframes(bytes(32000 * 31))
+            self.assertEqual(decode("--encoder.window.seconds=12"), "할")
+            bulk = Path(os.environ.get("SHERPA_ONNX_OFFLINE", "sherpa-onnx-offline"))
+            scp = root / "wav.scp"
+            scp.write_text(f"{root}/input.wav\n{root}/input.wav\n")
+            out = subprocess.check_output(
+                [
+                    str(bulk.with_name("sherpa-onnx-offline-parallel")),
+                    f"--whisper-encoder={root}/encoder.onnx",
+                    f"--whisper-decoder={root}/decoder.onnx",
+                    f"--tokens={tokens}",
+                    "--encoder.window.seconds=12",
+                    "--decode-threads=2",
+                    "--search-batch-size=1",
+                    "--batch-size=2",
+                    "--warm-up=0",
+                    f"--wav-scp={scp}",
+                ],
+                text=True,
+            )
+            self.assertEqual(
+                [json.loads(line)["text"] for line in out.splitlines()], ["할", "할"]
+            )
+            # Without stitching the decoder still sees only the fixed window.
             self.assertEqual(decode(), "한")
             # Reward the complete character, or its final recognizer token.
             for unit, favored in [("char", "할"), ("token", "3")]:

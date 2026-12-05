@@ -129,6 +129,8 @@ class OfflineStream {
   /// Note: if it is Moonshine, then it returns the number of audio samples
   /// currently received.
   int32_t FeatureDim() const;
+  // Whisper ASR frames from the frontend, excluding encoder tail padding.
+  int32_t WhisperFeatureFrames() const;
 
   // Get all the feature frames of this stream in a 1-D array, which is
   // flattened from a 2-D array of shape (num_frames, feat_dim).

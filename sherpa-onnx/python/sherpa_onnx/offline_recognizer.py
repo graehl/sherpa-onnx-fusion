@@ -1499,6 +1499,7 @@ class OfflineRecognizer(object):
         max_active_paths: int = 4,
         fusion: Optional[FusionConfig] = None,
         options_json: str = "",
+        encoder_config: Optional[OfflineEncoderConfig] = None,
     ):
         """
         Please refer to
@@ -1566,6 +1567,8 @@ class OfflineRecognizer(object):
             Number of threads for neural network computation.
           decoding_method:
             Use greedy_search or, for ONNX text decoding, prefix_beam_search.
+          encoder_config:
+            Optional encoder window, overlap and blend for ONNX Whisper.
           max_active_paths:
             Maximum number of hypotheses retained by prefix_beam_search.
           fusion:
@@ -1610,6 +1613,7 @@ class OfflineRecognizer(object):
             debug=debug,
             provider=provider,
             model_type="whisper",
+            encoder=_encoder_or_default(encoder_config),
         )
 
         feat_config = FeatureExtractorConfig(

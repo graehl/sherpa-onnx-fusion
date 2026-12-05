@@ -237,6 +237,10 @@ class OfflineStream::Impl {
     whisper_fbank_->InputFinished();
   }
 
+  int32_t WhisperFeatureFrames() const {
+    return whisper_fbank_->NumFramesReady();
+  }
+
   int32_t FeatureDim() const {
     if (fa_) {
       return fa_->FeatureDim();
@@ -452,6 +456,9 @@ void OfflineStream::AcceptWaveform(int32_t sampling_rate, const float *waveform,
 }
 
 int32_t OfflineStream::FeatureDim() const { return impl_->FeatureDim(); }
+int32_t OfflineStream::WhisperFeatureFrames() const {
+  return impl_->WhisperFeatureFrames();
+}
 
 std::vector<float> OfflineStream::GetFrames() const {
   return impl_->GetFrames();
