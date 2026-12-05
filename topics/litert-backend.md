@@ -2,7 +2,7 @@
 
 > Running a recognizer's model through LiteRT's `.tflite` form instead of
 > ONNX Runtime, so a phone's accelerator (a Pixel's Tensor TPU) can run it;
-> built for offline w2v-BERT 2.0 CTC models.
+> built for offline w2v-BERT 2.0 CTC models and Whisper encoders.
 
 Topic: litert-backend
 
@@ -45,6 +45,47 @@ Topic: litert-backend
 
 Smoke-scale accuracy checks on one model, and phone timings, are recorded
 in the [design sketch](../gaps/sketches/litert-model-backend.md#built).
+
+## Whisper
+
+Build with `SHERPA_ONNX_ENABLE_LITERT=ON`. Convert the same OpenAI-format
+checkpoint used for the ONNX decoder. The exporter needs OpenAI Whisper,
+PyTorch and `litert-torch`. For Pixel compilation install Google's Tensor
+compiler plugin for the target SoC.
+
+```sh
+python scripts/whisper/export_litert.py --model turbo --frames 1200 \
+  --batch 1 --output turbo-12s.tflite --soc Tensor_G6
+```
+
+The portable graph runs on LiteRT CPU. For Pixel 11 use
+`--whisper-encoder=turbo-12s.Tensor_G6.tflite --provider=npu` and
+`--litert-dispatch-dir` pointing to the device's dispatch libraries.
+`Tensor_G5` targets Pixel 10. Select `--provider=gpu` with a portable
+graph and a LiteRT GPU accelerator installed. The decoder runs on ONNX
+Runtime CPU and uses the usual Whisper language, search and scorer settings.
+
+New decoders from `scripts/whisper/export-onnx.py` carry the tokenizer
+and cache metadata. To pair an existing sherpa decoder, including int8,
+copy the metadata from its matching ONNX encoder:
+
+```sh
+python scripts/whisper/copy_encoder_metadata.py \
+  turbo-encoder.int8.onnx turbo-decoder.int8.onnx turbo-paired.int8.onnx
+```
+
+Pass that file as `--whisper-decoder` with the original tokens. Each
+LiteRT file has one fixed mel length and batch size. The offline parallel
+driver packs window or utterance batches up to that size. A partial batch
+uses spare slots and returns only the requested items. Enable stitching
+with `--encoder.window.seconds=12 --encoder.window.overlap=3`. The host
+supplies absolute sinusoidal position rows on Whisper's 20 ms grid.
+
+The Tensor G6 compiler (2.3.0) placed all 1,705 operations of the
+12 s large-v3-turbo encoder (batch 1) and all 267 operations of the
+12 s tiny encoder (batch 2) into one partition apiece. Portable Turbo
+ran with an int8 ONNX decoder on host CPU. Pixel inference latency and
+accuracy remain unmeasured for Whisper.
 
 ## Design and remaining work
 

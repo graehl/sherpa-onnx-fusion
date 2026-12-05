@@ -234,8 +234,10 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
   if (adapter_.batch_equal_lengths) {
     for (size_t first = 0; first < segments.size();) {
       size_t end = first + 1;
+      const int32_t max_batch =
+          adapter_.max_batch_size ? adapter_.max_batch_size : n;
       while (adapter_.batch && end < segments.size() &&
-             end - first < static_cast<size_t>(n) &&
+             end - first < static_cast<size_t>(max_batch) &&
              PaddedLength(segments[end].num_frames) ==
                  PaddedLength(segments[first].num_frames))
         ++end;
