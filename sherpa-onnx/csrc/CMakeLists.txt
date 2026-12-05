@@ -107,6 +107,7 @@ set(sources
   offline-wenet-ctc-model.cc
   offline-whisper-dtw.cc
   offline-whisper-greedy-search-decoder.cc
+  offline-whisper-beam-search.cc
   offline-whisper-lang-probs.cc
   offline-whisper-model-config.cc
   offline-whisper-model.cc

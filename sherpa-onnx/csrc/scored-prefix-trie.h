@@ -103,6 +103,10 @@ class ScoredPrefixTrie {
   // scorer_total stay as first computed.
   uint32_t FindOrCreateChild(uint32_t parent, int32_t token, bool *created);
 
+  // Autoregressive byte-BPE search visits each child once. Its text may
+  // complete a UTF-8 scalar begun by the parent.
+  uint32_t AppendChild(uint32_t parent, int32_t token, const SearchToken &text);
+
   // Scoring of the nodes created (or reached again) since StartScoring. A
   // token of several scorer units takes one wave per unit.
   void StartScoring();
@@ -159,12 +163,12 @@ class ScoredPrefixTrie {
  private:
   struct Pending;
 
-  uint32_t NewNode(uint32_t parent, int32_t token);
+  uint32_t NewNode(uint32_t parent, int32_t token, const SearchToken &text);
   void FreeNode(uint32_t index);
   void DestroyScorerStates(Node *node);
   void ReleaseScorerStates(Node *node);
   // Queues the scoring of "index" from its parent.
-  void QueueScoring(uint32_t index);
+  void QueueScoring(uint32_t index, const SearchToken &text);
 
   std::shared_ptr<const SearchVocabulary> vocabulary_;
   std::vector<Scorer *> scorers_;

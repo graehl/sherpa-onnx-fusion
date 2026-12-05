@@ -71,11 +71,15 @@ class OfflineWhisperModel {
    *                            (N, n_alignment_heads, n_tokens, n_audio_ctx)
    *                            Empty tensor if model doesn't have attention output
    */
-  std::tuple<Ort::Value, Ort::Value, Ort::Value, Ort::Value, Ort::Value,
-             Ort::Value, Ort::Value>
-  ForwardDecoder(Ort::Value tokens, Ort::Value n_layer_self_k_cache,
-                 Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
-                 Ort::Value n_layer_cross_v, Ort::Value offset) const;
+  using DecoderOutput =
+      std::tuple<Ort::Value, Ort::Value, Ort::Value, Ort::Value, Ort::Value,
+                 Ort::Value, Ort::Value>;
+  DecoderOutput ForwardDecoder(Ort::Value tokens,
+                               Ort::Value n_layer_self_k_cache,
+                               Ort::Value n_layer_self_v_cache,
+                               Ort::Value n_layer_cross_k,
+                               Ort::Value n_layer_cross_v,
+                               Ort::Value offset) const;
 
   // Empty language_candidate_ids means unrestricted language detection.
   int32_t DetectLanguage(

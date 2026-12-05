@@ -5,6 +5,7 @@
 #include "sherpa-onnx/csrc/offline-whisper-greedy-search-decoder.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,11 @@ namespace sherpa_onnx {
 
 void OfflineWhisperGreedySearchDecoder::SetConfig(
     const OfflineWhisperModelConfig &config) {
+  if (beam_ &&
+      (config.enable_token_timestamps || config.enable_segment_timestamps)) {
+    throw std::invalid_argument(
+        "Whisper prefix_beam_search requires text-only decoding");
+  }
   config_ = config;
 }
 
@@ -159,6 +165,18 @@ OfflineWhisperGreedySearchDecoder::Decode(
                             model_->GetID2Lang(), &detected_lang_probs);
   }
 
+  int32_t num_possible_tokens =
+      num_feature_frames / 100.0 * params.max_tokens_per_second;
+  num_possible_tokens = std::min<int32_t>(num_possible_tokens, n_text_ctx / 2);
+  if (beam_) {
+    OfflineWhisperDecoderResult result;
+    if (model_->IsMultiLingual())
+      result.lang = model_->GetID2Lang().at(initial_tokens[1]);
+    result.lang_probs = std::move(detected_lang_probs);
+    result.tokens = beam_->Decode(std::move(decoder_out), num_possible_tokens);
+    return {std::move(result)};
+  }
+
   // Get initial logits
   {
     const float *p_logits = std::get<0>(decoder_out).GetTensorData<float>();
@@ -213,11 +231,6 @@ OfflineWhisperGreedySearchDecoder::Decode(
       }
     }
   }
-
-  // assume at most max_tokens_per_second tokens per second
-  int32_t num_possible_tokens =
-      num_feature_frames / 100.0 * params.max_tokens_per_second;
-  num_possible_tokens = std::min<int32_t>(num_possible_tokens, n_text_ctx / 2);
 
   for (int32_t i = 0; i < num_possible_tokens; ++i) {
     if (max_token_id == eot) {
