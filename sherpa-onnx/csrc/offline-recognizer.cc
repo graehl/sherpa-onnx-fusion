@@ -40,11 +40,11 @@ void OfflineRecognizerConfig::Register(ParseOptions *po) {
       "Valid values: greedy_search, modified_beam_search, "
       "prefix_beam_search. "
       "modified_beam_search is applicable only for transducer models. "
-      "prefix_beam_search is applicable only for CTC models and can fuse "
-      "the scorers given by --scorer.");
+      "prefix_beam_search can fuse --scorer with supported CTC, transducer "
+      "and ONNX Whisper models.");
 
   po->Register("max-active-paths", &max_active_paths,
-               "Used only when decoding_method is modified_beam_search");
+               "Maximum paths retained by beam search.");
 
   po->Register("blank-penalty", &blank_penalty,
                "Pre-softmax value subtracted from the transducer blank logit "
@@ -117,6 +117,13 @@ static bool ValidateOfflineRecognizerConfig(
   }
 
   if (config.decoding_method == "prefix_beam_search") {
+    const auto &whisper = config.model_config.whisper;
+    if (!whisper.encoder.empty() && (whisper.enable_token_timestamps ||
+                                     whisper.enable_segment_timestamps)) {
+      SHERPA_ONNX_LOGE(
+          "Whisper prefix_beam_search requires text-only decoding");
+      return false;
+    }
     if (!config.ctc_fst_decoder_config.graph.empty()) {
       SHERPA_ONNX_LOGE(
           "--decoding-method=prefix_beam_search cannot be used with "

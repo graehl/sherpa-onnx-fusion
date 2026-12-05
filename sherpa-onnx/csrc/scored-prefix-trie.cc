@@ -76,7 +76,7 @@ ScoredPrefixTrie::ScoredPrefixTrie(
   wave_.resize(num_scorers);
   scratch_.resize(num_scorers);
 
-  uint32_t root = NewNode(kNone, -1);
+  uint32_t root = NewNode(kNone, -1, {});
   Node *node = At(root);
   node->scored = true;
   for (size_t s = 0; s != num_scorers; ++s) {
@@ -128,7 +128,8 @@ void ScoredPrefixTrie::ReleaseScorerStates(Node *node) {
   node->states_released = true;
 }
 
-uint32_t ScoredPrefixTrie::NewNode(uint32_t parent, int32_t token) {
+uint32_t ScoredPrefixTrie::NewNode(uint32_t parent, int32_t token,
+                                   const SearchToken &info) {
   uint32_t index;
   if (!free_records_.empty()) {
     index = free_records_.back();
@@ -160,7 +161,6 @@ uint32_t ScoredPrefixTrie::NewNode(uint32_t parent, int32_t token) {
 
   if (parent != kNone) {
     Node *up = At(parent);
-    const SearchToken &info = vocabulary_->tokens[token];
     bool closes_word = info.starts_word && up->word_open;
     node->length = up->length + 1;
     node->words = up->words + (closes_word ? 1 : 0);
@@ -210,20 +210,24 @@ uint32_t ScoredPrefixTrie::FindOrCreateChild(uint32_t parent, int32_t token,
     if (node->states_released && !node->restoring) {
       node->restoring = true;
       ++num_restored_;
-      QueueScoring(it->second);
+      QueueScoring(it->second, vocabulary_->tokens[token]);
     }
     return it->second;
   }
   *created = true;
-  uint32_t index = NewNode(parent, token);
-  QueueScoring(index);
+  return AppendChild(parent, token, vocabulary_->tokens[token]);
+}
+
+uint32_t ScoredPrefixTrie::AppendChild(uint32_t parent, int32_t token,
+                                       const SearchToken &text) {
+  uint32_t index = NewNode(parent, token, text);
+  QueueScoring(index, text);
   return index;
 }
 
-void ScoredPrefixTrie::QueueScoring(uint32_t index) {
+void ScoredPrefixTrie::QueueScoring(uint32_t index, const SearchToken &info) {
   new_nodes_.push_back(index);
   Node *node = At(index);
-  const SearchToken &info = vocabulary_->tokens[node->token];
   bool closes_word = info.starts_word && At(node->parent)->word_open;
   for (size_t s = 0; s != scorers_.size(); ++s) {
     Pending pending = {index, static_cast<uint32_t>(units_.size()), 0, 0, 0,

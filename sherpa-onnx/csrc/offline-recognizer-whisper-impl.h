@@ -54,9 +54,15 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
     if (config_.decoding_method == "greedy_search") {
       decoder_ = std::make_unique<OfflineWhisperGreedySearchDecoder>(
           config_.model_config.whisper, model_.get());
+    } else if (config_.decoding_method == "prefix_beam_search") {
+      auto beam = std::make_unique<OfflineWhisperBeamSearch>(
+          model_.get(), symbol_table_, config_.fusion,
+          config_.max_active_paths);
+      decoder_ = std::make_unique<OfflineWhisperGreedySearchDecoder>(
+          config_.model_config.whisper, model_.get(), std::move(beam));
     } else {
       SHERPA_ONNX_LOGE(
-          "Only greedy_search is supported at present for whisper. Given %s",
+          "Whisper supports greedy_search and prefix_beam_search. Given %s",
           config_.decoding_method.c_str());
       SHERPA_ONNX_EXIT(-1);
     }
@@ -76,6 +82,7 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
   }
 
   void SetConfig(const OfflineRecognizerConfig &config) override {
+    decoder_->SetConfig(config.model_config.whisper);
     config_.model_config.whisper = config.model_config.whisper;
   }
 
@@ -115,8 +122,6 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
         return;
       }
     }
-
-    decoder_->SetConfig(config_.model_config.whisper);
 
     int32_t max_num_frames = 3000;
     auto memory_info =

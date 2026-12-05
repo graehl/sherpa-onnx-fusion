@@ -86,7 +86,9 @@ and TDT, § Matching the existing decoders).
 
 - `--decoding-method=prefix_beam_search` for offline and streaming CTC
   models, offline and streaming stateless-decoder transducers (zipformer),
-  and offline NeMo RNN-T and TDT models. CTC can sum over alignments or take
+  offline NeMo RNN-T and TDT models, and offline ONNX Whisper models
+  including large-v3-turbo (text only). Whisper character scorers carry
+  partial UTF-8 characters across byte-BPE tokens. CTC can sum over alignments or take
   the best.
 - Scorers fused during the search, several at once with independent
   weights: a KenLM character n-gram (`-DSHERPA_ONNX_ENABLE_KENLM=ON`, off by
