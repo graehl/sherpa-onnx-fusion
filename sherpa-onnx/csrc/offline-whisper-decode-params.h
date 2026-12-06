@@ -24,14 +24,14 @@ struct OfflineWhisperDecodeParams {
   std::vector<int32_t> language_candidate_ids;
 
   // Maximum number of tokens to generate per second of audio; the decode
-  // stops after num_feature_frames / 100 * max_tokens_per_second tokens.
-  // Scripts whose tokens are shorter than ~1/6 s of speech need a larger
-  // value. Set via the per-stream option "max_tokens_per_second".
-  int32_t max_tokens_per_second = 6;
+  // stops after num_feature_frames / 100 * max_tokens_per_second tokens
+  // (<= 0 disables the per-second cap, bounded only by n_text_ctx).
+  // Set via --whisper-max-tokens-per-second or per-stream option
+  // "max_tokens_per_second".
+  int32_t max_tokens_per_second = 30;
 
   // Context token cap for this decode.
-  // 0 (default): n_text_ctx / 2 (matches OpenAI Whisper's default sample_len).
-  // < 0: full decoder context (n_text_ctx - initial_tokens.size() - 1).
+  // <= 0 (default): full decoder context (n_text_ctx - initial_tokens.size() - 1).
   // > 0: explicit cap, clamped to n_text_ctx - initial_tokens.size() - 1.
   // Set via the per-stream option "max_context_tokens".
   int32_t max_context_tokens = 0;
