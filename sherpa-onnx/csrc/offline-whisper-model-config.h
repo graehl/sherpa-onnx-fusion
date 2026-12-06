@@ -56,20 +56,29 @@ struct OfflineWhisperModelConfig {
   // segment-level and token-level timestamps.
   bool enable_segment_timestamps = false;
 
+  // Maximum decoded tokens per second of audio before stopping.
+  // 30 covers multi-byte BPE scripts (e.g. Thai, Urdu, Indic) where each
+  // character takes 2-3 Whisper tokens; <= 0 disables the per-second cap
+  // (bounded only by n_text_ctx). Per-stream option "max_tokens_per_second"
+  // still overrides this value.
+  int32_t max_tokens_per_second = 30;
+
   OfflineWhisperModelConfig() = default;
   OfflineWhisperModelConfig(const std::string &encoder,
                             const std::string &decoder,
                             const std::string &language,
                             const std::string &task, int32_t tail_paddings,
                             bool enable_token_timestamps = false,
-                            bool enable_segment_timestamps = false)
+                            bool enable_segment_timestamps = false,
+                            int32_t max_tokens_per_second = 30)
       : encoder(encoder),
         decoder(decoder),
         language(language),
         task(task),
         tail_paddings(tail_paddings),
         enable_token_timestamps(enable_token_timestamps),
-        enable_segment_timestamps(enable_segment_timestamps) {}
+        enable_segment_timestamps(enable_segment_timestamps),
+        max_tokens_per_second(max_tokens_per_second) {}
 
   void Register(ParseOptions *po);
   bool Validate() const;

@@ -165,13 +165,14 @@ OfflineWhisperGreedySearchDecoder::Decode(
                             model_->GetID2Lang(), &detected_lang_probs);
   }
 
-  int32_t num_possible_tokens =
-      num_feature_frames / 100.0 * params.max_tokens_per_second;
   const int32_t context_limit =
-      num_feature_frames > 3000
-          ? n_text_ctx - static_cast<int32_t>(initial_tokens.size()) - 1
-          : n_text_ctx / 2;
-  num_possible_tokens = std::min(num_possible_tokens, context_limit);
+      n_text_ctx - static_cast<int32_t>(initial_tokens.size()) - 1;
+  int32_t num_possible_tokens = context_limit;
+  if (params.max_tokens_per_second > 0) {
+    int32_t rate_limit = static_cast<int32_t>(num_feature_frames / 100.0 *
+                                              params.max_tokens_per_second);
+    num_possible_tokens = std::min(rate_limit, context_limit);
+  }
   if (beam_) {
     OfflineWhisperDecoderResult result;
     if (model_->IsMultiLingual())
@@ -311,8 +312,9 @@ OfflineWhisperGreedySearchDecoder::Decode(
     SHERPA_ONNX_LOGE(
         "Warning: the decode stopped at the token limit (%d tokens for %.2f s "
         "of audio, max_tokens_per_second=%d) rather than at an end-of-text "
-        "token. The text may be truncated. Set the per-stream option "
-        "'max_tokens_per_second' to a larger value to allow more tokens.",
+        "token. The text may be truncated. Set --whisper-max-tokens-per-second "
+        "or per-stream option 'max_tokens_per_second' to a larger value (or "
+        "<=0 to disable the per-second cap).",
         num_possible_tokens, num_feature_frames / 100.0,
         params.max_tokens_per_second);
   }

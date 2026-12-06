@@ -92,6 +92,12 @@ void OfflineWhisperModelConfig::Register(ParseOptions *po) {
       "token-level "
       "timestamps. Default: false.");
 
+  po->Register(
+      "whisper-max-tokens-per-second", &max_tokens_per_second,
+      "Maximum decoded tokens per second of audio before stopping. "
+      "Default: 30 (handles multi-byte BPE scripts like Thai/Urdu). "
+      "Set <= 0 to disable the per-second cap (bounded by n_text_ctx).");
+
   std::string prefix = "whisper";
   ParseOptions p(prefix, po);
   qnn_config.Register(&p);
@@ -225,6 +231,7 @@ std::string OfflineWhisperModelConfig::ToString() const {
      << (enable_token_timestamps ? "True" : "False") << ", ";
   os << "enable_segment_timestamps="
      << (enable_segment_timestamps ? "True" : "False") << ", ";
+  os << "max_tokens_per_second=" << max_tokens_per_second << ", ";
   if (!qnn_config.backend_lib.empty()) {
     os << "qnn_config=" << qnn_config.ToString() << ", ";
   }
