@@ -14,6 +14,7 @@
 
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/math.h"
+#include "sherpa-onnx/csrc/offline-cohere-transcribe-beam-search.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-decoder.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-greedy-search-decoder.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-model.h"
@@ -73,13 +74,20 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
   }
 
   void Init() {
-    if (config_.decoding_method == "greedy_search") {
+    if (config_.decoding_method == "modified_beam_search" ||
+        config_.decoding_method == "prefix_beam_search" ||
+        config_.decoding_method == "beam_search" ||
+        !config_.fusion.scorers.empty()) {
+      decoder_ = std::make_unique<OfflineCohereTranscribeBeamSearch>(
+          model_.get(), symbol_table_, config_.fusion,
+          config_.max_active_paths);
+    } else if (config_.decoding_method == "greedy_search") {
       decoder_ = std::make_unique<OfflineCohereTranscribeGreedySearchDecoder>(
           model_.get());
     } else {
       SHERPA_ONNX_LOGE(
-          "Only greedy_search is supported at present for Cohere Transcribe. "
-          "Given %s",
+          "Unsupported decoding_method for Cohere Transcribe: '%s' "
+          "(expected greedy_search, modified_beam_search, or prefix_beam_search)",
           config_.decoding_method.c_str());
       SHERPA_ONNX_EXIT(-1);
     }
@@ -133,25 +141,35 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
         "use_punct", config_.model_config.cohere_transcribe.use_punct);
 
     std::vector<std::string> prompt_str;
-    prompt_str.reserve(9);
-    prompt_str.emplace_back("<|startofcontext|>");
-    prompt_str.emplace_back("<|startoftranscript|>");
-    prompt_str.emplace_back("<|emo:undefined|>");
-    prompt_str.push_back(std::string("<|") + language + "|>");
-    prompt_str.push_back(std::string("<|") + language + "|>");
-    if (use_punct) {
+    if (model_->IsV2()) {
+      prompt_str.reserve(6);
+      prompt_str.emplace_back("\xe2\x96\x81");
+      prompt_str.emplace_back("<|startofcontext|>");
+      prompt_str.emplace_back("<|startoftranscript|>");
       prompt_str.emplace_back("<|pnc|>");
+      prompt_str.emplace_back("<|verbatim|>");
+      prompt_str.push_back(std::string("<|") + language + "|>");
     } else {
-      prompt_str.emplace_back("<|nopnc|>");
-    }
+      prompt_str.reserve(9);
+      prompt_str.emplace_back("<|startofcontext|>");
+      prompt_str.emplace_back("<|startoftranscript|>");
+      prompt_str.emplace_back("<|emo:undefined|>");
+      prompt_str.push_back(std::string("<|") + language + "|>");
+      prompt_str.push_back(std::string("<|") + language + "|>");
+      if (use_punct) {
+        prompt_str.emplace_back("<|pnc|>");
+      } else {
+        prompt_str.emplace_back("<|nopnc|>");
+      }
 
-    if (use_itn) {
-      prompt_str.emplace_back("<|itn|>");
-    } else {
-      prompt_str.emplace_back("<|noitn|>");
+      if (use_itn) {
+        prompt_str.emplace_back("<|itn|>");
+      } else {
+        prompt_str.emplace_back("<|noitn|>");
+      }
+      prompt_str.emplace_back("<|notimestamp|>");
+      prompt_str.emplace_back("<|nodiarize|>");
     }
-    prompt_str.emplace_back("<|notimestamp|>");
-    prompt_str.emplace_back("<|nodiarize|>");
 
     std::vector<int64_t> prompt_ids;
     prompt_ids.reserve(prompt_str.size());

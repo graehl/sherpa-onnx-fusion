@@ -62,9 +62,11 @@ OfflineCohereTranscribeGreedySearchDecoder::Decode(
 
   std::vector<int32_t> predicted_tokens;
 
-  // assume at most 6 tokens per second
-  int32_t num_possible_tokens = num_feature_frames / 100.0 * 6;
-  num_possible_tokens = std::min<int32_t>(num_possible_tokens, max_seq_len);
+  // Allow up to 12 tokens per second (6 tok/s truncated dense Arabic clips).
+  int32_t num_possible_tokens =
+      std::max<int32_t>(32, static_cast<int32_t>(num_feature_frames / 100.0 * 12));
+  num_possible_tokens = std::min<int32_t>(
+      num_possible_tokens, max_seq_len - static_cast<int32_t>(prompt.size()));
 
   token_shape = {1, 1};
 

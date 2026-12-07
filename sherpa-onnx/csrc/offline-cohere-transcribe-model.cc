@@ -154,6 +154,10 @@ class OfflineCohereTranscribeModel::Impl {
 
   int32_t GetMaxSeqLen() const { return max_seq_len_; }
 
+  int32_t VocabSize() const { return vocab_size_; }
+
+  bool IsV2() const { return is_v2_; }
+
  private:
   void InitEncoder(void *model_data, size_t model_data_length) {
     if (model_data) {
@@ -191,10 +195,12 @@ class OfflineCohereTranscribeModel::Impl {
     SHERPA_ONNX_READ_META_DATA_STR_ALLOW_EMPTY(model_type, "model_type");
     if (!Contains(model_type, "cohere-transcribe")) {
       SHERPA_ONNX_LOGE(
-          "Expect model type 'cohere-transcribe-03-2026'. Given: '%s'",
+          "Expect model type 'cohere-transcribe-03-2026' or 'cohere-transcribe-2.0'. Given: '%s'",
           model_type.c_str());
       SHERPA_ONNX_EXIT(-1);
     }
+    is_v2_ = Contains(model_type, "cohere-transcribe-2") ||
+             Contains(model_type, "cohere_asr_v2");
 
     auto shape = encoder_sess_->GetOutputTypeInfo(0)
                      .GetTensorTypeAndShapeInfo()
@@ -232,7 +238,7 @@ class OfflineCohereTranscribeModel::Impl {
                       .GetShape()
                       .back();
 
-    auto shape = decoder_sess_->GetOutputTypeInfo(1)
+    auto shape = decoder_sess_->GetInputTypeInfo(1)
                      .GetTensorTypeAndShapeInfo()
                      .GetShape();
 
@@ -250,7 +256,7 @@ class OfflineCohereTranscribeModel::Impl {
 
     num_heads_ = shape[2];
     max_seq_len_ = shape[3];
-    head_dim_ = hidden_size_ / num_heads_;
+    head_dim_ = shape[4] > 0 ? shape[4] : (hidden_size_ / num_heads_);
 
     if (config_.debug) {
       std::ostringstream os;
@@ -325,6 +331,7 @@ class OfflineCohereTranscribeModel::Impl {
   int32_t hidden_size_ = 0;
   int32_t head_dim_ = 0;
   int32_t vocab_size_ = 0;
+  bool is_v2_ = false;
 
   Ort::Value n_layer_self_k_cache_{nullptr};
   Ort::Value n_layer_self_v_cache_{nullptr};
@@ -371,6 +378,12 @@ OrtAllocator *OfflineCohereTranscribeModel::Allocator() const {
 int32_t OfflineCohereTranscribeModel::GetMaxSeqLen() const {
   return impl_->GetMaxSeqLen();
 }
+
+int32_t OfflineCohereTranscribeModel::VocabSize() const {
+  return impl_->VocabSize();
+}
+
+bool OfflineCohereTranscribeModel::IsV2() const { return impl_->IsV2(); }
 
 #if __ANDROID_API__ >= 9
 template OfflineCohereTranscribeModel::OfflineCohereTranscribeModel(
