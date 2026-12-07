@@ -86,6 +86,8 @@ class OfflineCohereTranscribeModel {
   OrtAllocator *Allocator() const;
   int32_t GetMaxSeqLen() const;
 
+  int32_t VocabSize() const;
+
   /** Return true if the model is Cohere Transcribe 2.0 (GQA decoder).
    * It is detected from the model_type metadata of the encoder.
    */

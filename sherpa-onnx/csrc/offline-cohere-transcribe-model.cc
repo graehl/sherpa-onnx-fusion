@@ -154,6 +154,8 @@ class OfflineCohereTranscribeModel::Impl {
 
   int32_t GetMaxSeqLen() const { return max_seq_len_; }
 
+  int32_t VocabSize() const { return vocab_size_; }
+
   bool IsV2() const { return is_v2_; }
 
  private:
@@ -382,6 +384,10 @@ OrtAllocator *OfflineCohereTranscribeModel::Allocator() const {
 
 int32_t OfflineCohereTranscribeModel::GetMaxSeqLen() const {
   return impl_->GetMaxSeqLen();
+}
+
+int32_t OfflineCohereTranscribeModel::VocabSize() const {
+  return impl_->VocabSize();
 }
 
 bool OfflineCohereTranscribeModel::IsV2() const { return impl_->IsV2(); }
