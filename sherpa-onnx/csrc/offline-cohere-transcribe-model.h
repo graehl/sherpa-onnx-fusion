@@ -82,6 +82,10 @@ class OfflineCohereTranscribeModel {
   OrtAllocator *Allocator() const;
   int32_t GetMaxSeqLen() const;
 
+  int32_t VocabSize() const;
+
+  bool IsV2() const;
+
  private:
   class Impl;
   std::unique_ptr<Impl> impl_;
