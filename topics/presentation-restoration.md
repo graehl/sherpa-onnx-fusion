@@ -30,3 +30,11 @@ Topic: presentation-restoration
 **Questions for maintainer:**
 1. Would you welcome this as an optional post-decode hook on `OfflineRecognizerConfig` (and standalone CLI), or prefer it strictly as a standalone post-processor class (like `OfflinePunctuation`)?
 2. Should it write a separate `display_text` field on `OfflineRecognizerResult` or transform `text` in place when enabled?
+
+## Follow-up refinement (posted on #4444)
+
+Instead of a fixed 4-stage order (`pre_rules` → style gate → `tagger` → `post_rules`), `present.json` can declare an **ordered `steps` list** of composable stages (`"rules"`, `"style_gate"`, `"tagger"`), where `"tagger"` supports either:
+- `input: "text"` (re-tokenizes via `sentencepiece.model` + optional `pieces.json` remap — recognizer-agnostic and works in standalone CLI), or
+- `input: "asr_tokens"` (feeds the recognizer's own token IDs directly from `OfflineRecognizerResult`, skipping re-tokenization when a tagger is trained specifically for one recognizer to restore missing features).
+
+This covers both `[rules, style_gate, tagger(text), rules]` and recognizer-coupled pipelines like `[tagger(asr_tokens), rules]` in one simpler schema.
