@@ -19,6 +19,7 @@
 #include "sherpa-onnx/csrc/offline-canary-model.h"
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
+#include "sherpa-onnx/csrc/offline-stream-encoder.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 #include "sherpa-onnx/csrc/utils.h"
@@ -174,7 +175,15 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
     return std::make_unique<OfflineStream>(config_.feat_config);
   }
 
+  void EncodeStreams(OfflineStream **ss, int32_t n) const override {
+    encoder_->Encode(ss, n);
+  }
+
   void DecodeStreams(OfflineStream **ss, int32_t n) const override {
+    if (encoder_->Active() || (n > 1 && model_->FixedEncoderBatch() > 1) ||
+        AnyHasEncoderOutput(ss, n)) {
+      EncodeStreams(ss, n);
+    }
     for (int32_t i = 0; i < n; ++i) {
       DecodeStream(ss[i]);
     }
@@ -183,10 +192,28 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
   void DecodeStream(OfflineStream *s) const {
     auto meta = model_->GetModelMetadata();
     std::vector<float> frames = s->GetFrames();
-    auto enc_out = RunEncoder(frames);
-    Ort::Value enc_states = std::move(enc_out[0]);
-    Ort::Value enc_mask = std::move(enc_out[2]);
-    // enc_out[1] is discarded
+    Ort::Value enc_states{nullptr};
+    Ort::Value enc_mask{nullptr};
+    if (s->HasEncoderOutput()) {
+      int32_t item = 0;
+      auto batch = s->TakeEncoderOutput(&item);
+      int64_t time = batch->Frames(item);
+      int64_t dim = batch->Dim();
+      std::array<int64_t, 3> shape{1, time, dim};
+      enc_states =
+          Ort::Value::CreateTensor<float>(model_->Allocator(), shape.data(), 3);
+      std::copy_n(batch->Row(item), static_cast<size_t>(time) * dim,
+                  enc_states.GetTensorMutableData<float>());
+      std::array<int64_t, 2> mask_shape{1, time};
+      enc_mask = Ort::Value::CreateTensor<bool>(model_->Allocator(),
+                                                mask_shape.data(), 2);
+      std::fill_n(enc_mask.GetTensorMutableData<bool>(), time, true);
+    } else {
+      auto enc_out = RunEncoder(frames);
+      enc_states = std::move(enc_out[0]);
+      enc_mask = std::move(enc_out[2]);
+      // enc_out[1] is discarded
+    }
     std::vector<int32_t> decoder_input = GetInitialDecoderInput(*s);
     auto decoder_states = model_->GetInitialDecoderStates();
     Ort::Value logits{nullptr};
@@ -203,7 +230,13 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
         enc_states.GetTensorTypeAndShapeInfo().GetShape()[1] *
         meta.subsampling_factor;
 
-    bool has_signal = CanaryHasSignal(frames.data(), frames.size());
+    bool has_signal = false;
+    if (config_.feat_config.nemo_normalize_in_stream) {
+      has_signal = CanaryHasSignal(frames.data(), frames.size());
+    } else if (!frames.empty()) {
+      auto mm = std::minmax_element(frames.begin(), frames.end());
+      has_signal = (*mm.second - *mm.first) > 1e-3f;
+    }
 
     // Assume 30 tokens per second. It is to avoid the following for loop
     // running indefinitely.
@@ -425,6 +458,27 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
           config_.decoding_method.c_str());
       SHERPA_ONNX_EXIT(-1);
     }
+
+    OfflineEncoderAdapter adapter;
+    adapter.allocator = model_->Allocator();
+    adapter.subsampling_factor = meta.subsampling_factor;
+    adapter.batch = model_->CanBatchEncoder();
+    adapter.fixed_input_frames = model_->FixedEncoderFrames();
+    adapter.max_batch_size = model_->FixedEncoderBatch();
+    adapter.encode = [model = model_.get()](Ort::Value features,
+                                            Ort::Value lengths) {
+      auto out = model->ForwardEncoder(std::move(features), std::move(lengths));
+      std::vector<Ort::Value> ans;
+      ans.reserve(2);
+      ans.push_back(std::move(out[0]));
+      ans.push_back(std::move(out[1]));
+      return ans;
+    };
+    MoveStreamNormalizationToEncoder(config_.model_config.encoder,
+                                     &config_.feat_config, &adapter);
+    encoder_ = std::make_unique<OfflineStreamEncoder>(
+        std::move(adapter), config_.model_config.encoder,
+        config_.feat_config.frame_shift_ms);
   }
 
  private:
@@ -432,6 +486,7 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
   SymbolTable symbol_table_;
   std::unique_ptr<OfflineCanaryModel> model_;
   std::unique_ptr<OfflineCanaryBeamSearch> beam_;
+  std::unique_ptr<OfflineStreamEncoder> encoder_;
 };
 
 }  // namespace sherpa_onnx

@@ -25,20 +25,40 @@
 #endif
 
 #include "sherpa-onnx/csrc/file-utils.h"
+#if SHERPA_ONNX_ENABLE_LITERT
+#include "sherpa-onnx/csrc/offline-fixed-litert-encoder.h"
+#endif
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
+namespace {
+
+Ort::SessionOptions CanarySessionOptions(const OfflineModelConfig &config) {
+  if (EndsWith(config.canary.encoder, ".tflite")) {
+    return GetSessionOptions(config.num_threads, "cpu");
+  }
+  return GetSessionOptions(config);
+}
+
+}  // namespace
 
 class OfflineCanaryModel::Impl {
  public:
   explicit Impl(const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(CanarySessionOptions(config)),
         allocator_{} {
+    if (EndsWith(config.canary.encoder, ".tflite")) {
+      decoder_sess_ = std::make_unique<Ort::Session>(
+          env_, SHERPA_ONNX_TO_ORT_PATH(config.canary.decoder), sess_opts_);
+      InitDecoder(nullptr, 0);
+      InitLiteRt({});
+      return;
+    }
     encoder_sess_ = std::make_unique<Ort::Session>(
         env_, SHERPA_ONNX_TO_ORT_PATH(config.canary.encoder), sess_opts_);
     InitEncoder(nullptr, 0);
@@ -52,8 +72,16 @@ class OfflineCanaryModel::Impl {
   Impl(Manager *mgr, const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(CanarySessionOptions(config)),
         allocator_{} {
+    if (EndsWith(config.canary.encoder, ".tflite")) {
+      {
+        auto buf = ReadFile(mgr, config.canary.decoder);
+        InitDecoder(buf.data(), buf.size());
+      }
+      InitLiteRt(ReadFile(mgr, config.canary.encoder));
+      return;
+    }
     {
       auto buf = ReadFile(mgr, config.canary.encoder);
       InitEncoder(buf.data(), buf.size());
@@ -67,6 +95,26 @@ class OfflineCanaryModel::Impl {
 
   std::vector<Ort::Value> ForwardEncoder(Ort::Value features,
                                          Ort::Value features_length) {
+#if SHERPA_ONNX_ENABLE_LITERT
+    if (litert_) {
+      auto out = litert_->Run(std::move(features), features_length,
+                              meta_.subsampling_factor, allocator_);
+      auto shape = out[0].GetTensorTypeAndShapeInfo().GetShape();
+      int64_t batch = shape[0], time = shape[1];
+      std::array<int64_t, 2> mask_shape{batch, time};
+      Ort::Value mask =
+          Ort::Value::CreateTensor<bool>(allocator_, mask_shape.data(), 2);
+      auto *m = mask.GetTensorMutableData<bool>();
+      const auto *lens = out[1].GetTensorData<int64_t>();
+      for (int64_t b = 0; b < batch; ++b) {
+        for (int64_t t = 0; t < time; ++t) {
+          m[b * time + t] = t < lens[b];
+        }
+      }
+      out.push_back(std::move(mask));
+      return out;
+    }
+#endif
     std::array<Ort::Value, 2> encoder_inputs = {std::move(features),
                                                 std::move(features_length)};
 
@@ -137,7 +185,47 @@ class OfflineCanaryModel::Impl {
 
   OfflineCanaryModelMetaData &GetModelMetadata() { return meta_; }
 
+  int32_t FixedEncoderFrames() const { return fixed_frames_; }
+  int32_t FixedEncoderBatch() const { return fixed_batch_; }
+  bool CanBatchEncoder() const { return true; }
+
  private:
+  void InitLiteRt(std::vector<char> asset) {
+#if SHERPA_ONNX_ENABLE_LITERT
+    litert_ = std::make_unique<OfflineFixedLiteRtEncoder>(
+        config_, config_.canary.encoder, std::move(asset));
+    fixed_frames_ = litert_->InputLength();
+    fixed_batch_ = litert_->Batch();
+    Ort::ModelMetadata meta_data = decoder_sess_->GetModelMetadata();
+    Ort::AllocatorWithDefaultOptions allocator;
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(meta_.vocab_size, "vocab_size", 0);
+    SHERPA_ONNX_READ_META_DATA_STR_WITH_DEFAULT(
+        meta_.normalize_type, "normalize_type", "per_feature");
+    int32_t default_sub =
+        std::max<int32_t>(1, litert_->InputLength() / litert_->OutputFrames());
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(meta_.subsampling_factor,
+                                            "subsampling_factor", default_sub);
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(meta_.feat_dim, "feat_dim",
+                                            litert_->InputDim());
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(meta_.num_decoder_layers,
+                                            "num_decoder_layers", 6);
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(meta_.decoder_hidden_size,
+                                            "decoder_hidden_size", 1024);
+    if (meta_.vocab_size <= 0) {
+      auto logits_shape =
+          decoder_sess_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+      if (!logits_shape.empty() && logits_shape.back() > 0) {
+        meta_.vocab_size = static_cast<int32_t>(logits_shape.back());
+      }
+    }
+#else
+    (void)asset;
+    SHERPA_ONNX_LOGE(
+        "Rebuild with SHERPA_ONNX_ENABLE_LITERT=ON for a .tflite Canary "
+        "encoder");
+    SHERPA_ONNX_EXIT(-1);
+#endif
+  }
   void InitEncoder(void *model_data, size_t model_data_length) {
     if (model_data) {
       encoder_sess_ = std::make_unique<Ort::Session>(
@@ -231,6 +319,11 @@ class OfflineCanaryModel::Impl {
 
   std::vector<std::string> decoder_output_names_;
   std::vector<const char *> decoder_output_names_ptr_;
+  int32_t fixed_frames_ = 0;
+  int32_t fixed_batch_ = 0;
+#if SHERPA_ONNX_ENABLE_LITERT
+  std::unique_ptr<OfflineFixedLiteRtEncoder> litert_;
+#endif
 };
 
 OfflineCanaryModel::OfflineCanaryModel(const OfflineModelConfig &config)
@@ -270,6 +363,18 @@ const OfflineCanaryModelMetaData &OfflineCanaryModel::GetModelMetadata() const {
 }
 OfflineCanaryModelMetaData &OfflineCanaryModel::GetModelMetadata() {
   return impl_->GetModelMetadata();
+}
+
+int32_t OfflineCanaryModel::FixedEncoderFrames() const {
+  return impl_->FixedEncoderFrames();
+}
+
+int32_t OfflineCanaryModel::FixedEncoderBatch() const {
+  return impl_->FixedEncoderBatch();
+}
+
+bool OfflineCanaryModel::CanBatchEncoder() const {
+  return impl_->CanBatchEncoder();
 }
 
 #if __ANDROID_API__ >= 9

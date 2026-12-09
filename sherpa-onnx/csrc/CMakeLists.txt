@@ -78,6 +78,9 @@ set(sources
   offline-nemo-enc-dec-ctc-model.cc
   offline-omnilingual-asr-ctc-model-config.cc
   offline-omnilingual-asr-ctc-model.cc
+  offline-omnilingual-asr-llm-beam-search.cc
+  offline-omnilingual-asr-llm-model-config.cc
+  offline-omnilingual-asr-llm-model.cc
   offline-paraformer-greedy-search-decoder.cc
   offline-paraformer-model-config.cc
   offline-paraformer-model.cc
@@ -405,7 +408,11 @@ if(SHERPA_ONNX_ENABLE_KENLM)
 endif()
 
 if(SHERPA_ONNX_ENABLE_LITERT)
-  list(APPEND sources offline-w2v-bert-ctc-litert-model.cc offline-whisper-litert-encoder.cc)
+  list(APPEND sources
+    offline-fixed-litert-encoder.cc
+    offline-w2v-bert-ctc-litert-model.cc
+    offline-whisper-litert-encoder.cc
+  )
 endif()
 
 # Always static build
