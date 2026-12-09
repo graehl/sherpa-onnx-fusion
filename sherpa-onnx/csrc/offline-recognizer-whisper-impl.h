@@ -22,6 +22,7 @@
 #include "sherpa-onnx/csrc/offline-whisper-lang-probs.h"
 #include "sherpa-onnx/csrc/offline-whisper-language-candidates.h"
 #include "sherpa-onnx/csrc/offline-whisper-model.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 #include "sherpa-onnx/csrc/transpose.h"
 
@@ -150,6 +151,16 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
           s->GetOptionInt("max_tokens_per_second",
                           config_.model_config.whisper.max_tokens_per_second),
           s->GetOptionInt("max_context_tokens", 0)};
+      if (!config_.fusion.speech_token_bounds.empty()) {
+        SpeechTokenBoundsConfig sb_cfg;
+        if (SpeechTokenBoundsConfig::ParseJson(
+                config_.fusion.speech_token_bounds, &sb_cfg)) {
+          auto tb = ComputeSpeechTokenBounds(*s, sb_cfg, /*model_max_ctx=*/0,
+                                             params.max_tokens_per_second);
+          params.max_tokens_override = tb.max_tokens;
+          params.min_tokens = tb.min_tokens;
+        }
+      }
       auto results =
           decoder_->Decode(std::move(cross_kv.first),
                            std::move(cross_kv.second), num_frames, params);

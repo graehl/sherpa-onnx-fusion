@@ -35,6 +35,12 @@ struct OfflineWhisperDecodeParams {
   // > 0: explicit cap, clamped to n_text_ctx - initial_tokens.size() - 1.
   // Set via the per-stream option "max_context_tokens".
   int32_t max_context_tokens = 0;
+
+  // Optional speech-duration token bounds (from --speech-token-bounds).
+  // When max_tokens_override > 0, replaces the raw-duration rate limit
+  // (still clamped by max_context_tokens).
+  int32_t max_tokens_override = 0;
+  int32_t min_tokens = 0;
 };
 
 }  // namespace sherpa_onnx

@@ -101,7 +101,8 @@ OfflineOmnilingualAsrLlmBeamSearch::OfflineOmnilingualAsrLlmBeamSearch(
               fusion, width) {}
 
 std::vector<int32_t> OfflineOmnilingualAsrLlmBeamSearch::Decode(
-    Ort::Value audio_embeds, int64_t lang_id, int32_t max_tokens) const {
+    Ort::Value audio_embeds, int64_t lang_id, int32_t max_tokens,
+    int32_t min_tokens) const {
   const auto &meta = model_->GetModelMetadata();
   auto shape = audio_embeds.GetTensorTypeAndShapeInfo().GetShape();
   int32_t prefix_len =
@@ -109,7 +110,7 @@ std::vector<int32_t> OfflineOmnilingualAsrLlmBeamSearch::Decode(
   int32_t limit = std::min<int32_t>(
       max_tokens, std::max<int32_t>(0, meta.max_seq_len - prefix_len));
   OmniAsrLlmStepper stepper(model_, std::move(audio_embeds), lang_id);
-  return search_.Decode(&stepper, {meta.eos_id, 0, limit, false});
+  return search_.Decode(&stepper, {meta.eos_id, 0, limit, false, min_tokens});
 }
 
 }  // namespace sherpa_onnx

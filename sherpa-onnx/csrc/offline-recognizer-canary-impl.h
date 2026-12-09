@@ -21,6 +21,7 @@
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/offline-stream-encoder.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 #include "sherpa-onnx/csrc/utils.h"
 
@@ -242,13 +243,25 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
     // running indefinitely.
     int32_t num_tokens =
         static_cast<int32_t>(num_feature_frames / 100.0 * 30) + 1;
+    int32_t min_tokens = 0;
+    if (!config_.fusion.speech_token_bounds.empty()) {
+      SpeechTokenBoundsConfig sb_cfg;
+      if (SpeechTokenBoundsConfig::ParseJson(config_.fusion.speech_token_bounds,
+                                             &sb_cfg)) {
+        auto tb =
+            ComputeSpeechTokenBounds(*s, sb_cfg, /*model_max_ctx=*/0,
+                                     /*fallback_max_tokens_per_second=*/30);
+        num_tokens = tb.max_tokens;
+        min_tokens = tb.min_tokens;
+      }
+    }
 
     std::vector<int32_t> tokens;
     if (beam_) {
-      tokens = beam_->Decode(
-          std::move(logits), std::move(decoder_states), std::move(enc_states),
-          std::move(enc_mask), static_cast<int32_t>(decoder_input.size()), eos,
-          num_tokens, has_signal);
+      tokens = beam_->Decode(std::move(logits), std::move(decoder_states),
+                             std::move(enc_states), std::move(enc_mask),
+                             static_cast<int32_t>(decoder_input.size()), eos,
+                             num_tokens, has_signal, min_tokens);
     } else {
       tokens = {SelectCanaryFirstToken(logits.GetTensorData<float>(),
                                        meta.vocab_size, eos, has_signal)};

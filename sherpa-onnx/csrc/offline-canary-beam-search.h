@@ -25,7 +25,7 @@ class OfflineCanaryBeamSearch {
                               std::vector<Ort::Value> initial_states,
                               Ort::Value enc_states, Ort::Value enc_mask,
                               int32_t prompt_len, int32_t eos, int32_t limit,
-                              bool has_signal) const;
+                              bool has_signal, int32_t min_tokens = 0) const;
 
  private:
   OfflineCanaryModel *model_;

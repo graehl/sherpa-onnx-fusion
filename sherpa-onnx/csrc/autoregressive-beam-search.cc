@@ -134,6 +134,8 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
       fusion_.token_candidates > 0 ? fusion_.token_candidates : 8;
   const int32_t limit = std::max<int32_t>(0, params.max_tokens);
   const int32_t eos = params.eos_id;
+  const bool continue_after_eos = fusion_.eos_continue_steps > 0;
+  const int32_t min_tokens = std::max<int32_t>(0, params.min_tokens);
 
   auto score = [&](const Hypothesis &h, bool final) {
     const auto &node = *trie.At(h.node);
@@ -143,6 +145,9 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
 
   std::vector<float> logits;
   std::vector<Hypothesis> beam(1);
+  bool has_best_finished = false;
+  Hypothesis best_finished;
+  int32_t trailing_steps = 0;
   for (int32_t step = 0; step <= limit; ++step) {
     trie.StartScoring();
     std::vector<Hypothesis> next;
@@ -215,42 +220,115 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
     std::vector<float> final_scores;
     std::vector<bool> accepted;
     trie.FinalScores(end_nodes, &final_scores, &accepted);
-    for (size_t i = 0; i < ends.size(); ++i) {
-      if (!accepted[i]) continue;
-      auto &h = ends[i];
-      h.score = score(h, true);
-      for (size_t s = 0; s < weights_.size(); ++s) {
-        h.score += weights_[s] * final_scores[i * weights_.size() + s];
+
+    if (!continue_after_eos) {
+      for (size_t i = 0; i < ends.size(); ++i) {
+        if (!accepted[i]) continue;
+        auto &h = ends[i];
+        h.score = score(h, true);
+        for (size_t s = 0; s < weights_.size(); ++s) {
+          h.score += weights_[s] * final_scores[i * weights_.size() + s];
+        }
+        next.push_back(std::move(h));
       }
-      next.push_back(std::move(h));
+      if (next.empty()) return {};
     }
-    if (next.empty()) return {};
 
     const auto keep = std::min<size_t>(width_, next.size());
-    std::partial_sort(next.begin(), next.begin() + keep, next.end(),
-                      [](const Hypothesis &a, const Hypothesis &b) {
-                        if (a.score != b.score) return a.score > b.score;
-                        return a.node < b.node;
-                      });
-    next.resize(keep);
-    if (fusion_.score_beam > 0) {
-      while (next.back().score < next.front().score - fusion_.score_beam) {
-        next.pop_back();
+    if (keep > 0) {
+      std::partial_sort(next.begin(), next.begin() + keep, next.end(),
+                        [](const Hypothesis &a, const Hypothesis &b) {
+                          if (a.score != b.score) return a.score > b.score;
+                          return a.node < b.node;
+                        });
+      next.resize(keep);
+      if (fusion_.score_beam > 0) {
+        while (next.back().score < next.front().score - fusion_.score_beam) {
+          next.pop_back();
+        }
+      }
+    }
+
+    bool improved_finished = false;
+    bool replaced_best_finished = false;
+    uint32_t prev_best_finished_node = ScoredPrefixTrie::kRoot;
+    if (continue_after_eos) {
+      // Only admit an <eos> hypothesis into best_finished if it would have
+      // survived the active beam cut (and score_beam) at this step. Otherwise a
+      // low-probability early <eos> (e.g. step 1) can sit unpruned outside the
+      // beam and beat a full utterance whenever net per-token score is negative.
+      const bool beam_full = next.size() >= width_;
+      const float beam_floor = beam_full ? next.back().score : -1e30f;
+      const float score_floor =
+          (!next.empty() && fusion_.score_beam > 0)
+              ? (next.front().score - fusion_.score_beam)
+              : -1e30f;
+      const float admit_floor = std::max(beam_floor, score_floor);
+
+      for (size_t i = 0; i < ends.size(); ++i) {
+        if (!accepted[i]) continue;
+        if (step < min_tokens && !next.empty()) continue;
+        auto &h = ends[i];
+        h.score = score(h, true);
+        for (size_t s = 0; s < weights_.size(); ++s) {
+          h.score += weights_[s] * final_scores[i * weights_.size() + s];
+        }
+        if (!next.empty() && h.score < admit_floor) continue;
+        if (!has_best_finished || h.score > best_finished.score ||
+            (h.score == best_finished.score && h.node < best_finished.node)) {
+          if (has_best_finished) {
+            replaced_best_finished = true;
+            prev_best_finished_node = best_finished.node;
+            trie.At(prev_best_finished_node)->pinned = false;
+          }
+          best_finished = std::move(h);
+          has_best_finished = true;
+          improved_finished = true;
+        }
+      }
+      if (next.empty()) {
+        if (has_best_finished) break;
+        return {};
       }
     }
     for (const auto &h : beam) trie.At(h.node)->pinned = false;
     for (const auto &h : next) trie.At(h.node)->pinned = true;
+    if (has_best_finished) trie.At(best_finished.node)->pinned = true;
+    if (replaced_best_finished) trie.ReleaseIfUnused(prev_best_finished_node);
     for (auto node : trie.NewNodes()) trie.ReleaseIfUnused(node);
     for (const auto &h : beam) trie.ReleaseIfUnused(h.node);
     beam = std::move(next);
-    if (std::all_of(beam.begin(), beam.end(),
-                    [](const Hypothesis &h) { return h.finished; })) {
+    if (!continue_after_eos) {
+      if (std::all_of(beam.begin(), beam.end(),
+                      [](const Hypothesis &h) { return h.finished; })) {
+        break;
+      }
+    } else if (step == limit) {
       break;
+    } else if (has_best_finished) {
+      const float gap = best_finished.score - beam.front().score;
+      if (gap <= 0.0f) {
+        trailing_steps = 0;
+      } else {
+        if (fusion_.eos_continue_margin > 0.0f &&
+            gap > fusion_.eos_continue_margin) {
+          break;
+        }
+        if (step >= min_tokens) {
+          trailing_steps = improved_finished ? 1 : (trailing_steps + 1);
+          if (trailing_steps > fusion_.eos_continue_steps) {
+            break;
+          }
+        }
+      }
     }
   }
 
   std::vector<int32_t> tokens;
-  trie.TokensOf(beam.front().node, &tokens);
+  const uint32_t best_node = (continue_after_eos && has_best_finished)
+                                 ? best_finished.node
+                                 : beam.front().node;
+  trie.TokensOf(best_node, &tokens);
   return tokens;
 }
 

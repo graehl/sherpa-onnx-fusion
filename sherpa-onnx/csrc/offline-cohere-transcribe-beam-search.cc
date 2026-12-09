@@ -101,11 +101,19 @@ OfflineCohereTranscribeBeamSearch::Decode(Ort::Value cross_k,
                                           int32_t num_feature_frames) {
   int32_t limit = std::max<int32_t>(
       32, static_cast<int32_t>(num_feature_frames / 100.0 * 12));
-  limit = std::min<int32_t>(
-      limit, model_->GetMaxSeqLen() - static_cast<int32_t>(prompt.size()));
+  return DecodeWithBounds(std::move(cross_k), std::move(cross_v), prompt, eos,
+                          limit, /*min_tokens=*/0);
+}
+
+std::vector<OfflineCohereTranscribeDecoderResult>
+OfflineCohereTranscribeBeamSearch::DecodeWithBounds(
+    Ort::Value cross_k, Ort::Value cross_v, const std::vector<int64_t> &prompt,
+    int32_t eos, int32_t max_tokens, int32_t min_tokens) {
+  int32_t limit = std::min<int32_t>(
+      max_tokens, model_->GetMaxSeqLen() - static_cast<int32_t>(prompt.size()));
   CohereStepper stepper(model_, std::move(cross_k), std::move(cross_v), prompt);
   std::vector<OfflineCohereTranscribeDecoderResult> ans(1);
-  ans[0].tokens = search_.Decode(&stepper, {eos, 0, limit});
+  ans[0].tokens = search_.Decode(&stepper, {eos, 0, limit, false, min_tokens});
   return ans;
 }
 

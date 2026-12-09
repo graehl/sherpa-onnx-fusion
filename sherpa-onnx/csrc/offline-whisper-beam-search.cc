@@ -78,12 +78,13 @@ OfflineWhisperBeamSearch::OfflineWhisperBeamSearch(OfflineWhisperModel *model,
               fusion, width) {}
 
 std::vector<int32_t> OfflineWhisperBeamSearch::Decode(
-    OfflineWhisperModel::DecoderOutput initial, int32_t limit) const {
+    OfflineWhisperModel::DecoderOutput initial, int32_t limit,
+    int32_t min_tokens) const {
   const int32_t eot = model_->EOT();
   const int64_t prompt = *std::get<5>(initial).GetTensorData<int64_t>();
   limit = std::min<int32_t>(limit, model_->TextCtx() - prompt);
   WhisperStepper stepper(model_, std::move(initial), prompt, eot);
-  return search_.Decode(&stepper, {eot, eot, limit});
+  return search_.Decode(&stepper, {eot, eot, limit, false, min_tokens});
 }
 
 }  // namespace sherpa_onnx

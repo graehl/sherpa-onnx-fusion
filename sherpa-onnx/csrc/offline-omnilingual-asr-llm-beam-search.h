@@ -23,7 +23,7 @@ class OfflineOmnilingualAsrLlmBeamSearch {
                                      const FusionConfig &fusion, int32_t width);
 
   std::vector<int32_t> Decode(Ort::Value audio_embeds, int64_t lang_id,
-                              int32_t max_tokens) const;
+                              int32_t max_tokens, int32_t min_tokens = 0) const;
 
  private:
   OfflineOmnilingualAsrLlmModel *model_;
