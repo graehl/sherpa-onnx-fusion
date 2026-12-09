@@ -38,3 +38,8 @@ Instead of a fixed 4-stage order (`pre_rules` → style gate → `tagger` → `p
 - `input: "asr_tokens"` (feeds the recognizer's own token IDs directly from `OfflineRecognizerResult`, skipping re-tokenization when a tagger is trained specifically for one recognizer to restore missing features).
 
 This covers both `[rules, style_gate, tagger(text), rules]` and recognizer-coupled pipelines like `[tagger(asr_tokens), rules]` in one simpler schema.
+
+## Implementation notes (for PR)
+
+- **No normalization on JSON string values:** `nlohmann::json` preserves UTF-8 strings (and `\uXXXX` escapes) verbatim without NFC/NFKC/NFD normalization; keep it that way so `replace` rules can match and emit exact codepoint sequences (combining-mark order, compatibility forms, ZWJ, etc.) before or without NFC.
+- **Boundary-anchored literal replaces (no regex dependency):** `sherpa-onnx` has no Unicode regex engine (`re2`/`pcre`/`icu`), and `std::regex` is not codepoint-aware. Support optional boundary anchors on literal `replace` rules (`word_start`, `word_end` = bounded by start/end of sequence, whitespace, or punctuation; `subword_start`, `subword_end`) so cases like Greek final sigma (`σ` → `ς` at `word_end`) work in ~20 LOC of plain UTF-8 C++ without pulling in a regex engine.
