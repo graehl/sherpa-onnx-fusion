@@ -88,12 +88,12 @@ OfflineCanaryBeamSearch::OfflineCanaryBeamSearch(OfflineCanaryModel *model,
 std::vector<int32_t> OfflineCanaryBeamSearch::Decode(
     Ort::Value initial_logits, std::vector<Ort::Value> initial_states,
     Ort::Value enc_states, Ort::Value enc_mask, int32_t prompt_len, int32_t eos,
-    int32_t limit, bool has_signal) const {
+    int32_t limit, bool has_signal, int32_t min_tokens) const {
   const int32_t vocab_size = model_->GetModelMetadata().vocab_size;
   CanaryStepper stepper(model_, std::move(initial_logits),
                         std::move(initial_states), std::move(enc_states),
                         std::move(enc_mask), prompt_len, vocab_size);
-  return search_.Decode(&stepper, {eos, 0, limit, has_signal});
+  return search_.Decode(&stepper, {eos, 0, limit, has_signal, min_tokens});
 }
 
 }  // namespace sherpa_onnx

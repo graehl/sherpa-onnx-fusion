@@ -175,7 +175,10 @@ OfflineWhisperGreedySearchDecoder::Decode(
         std::min<int32_t>(max_context_tokens, max_allowed_context_tokens);
   }
   int32_t num_possible_tokens = max_context_tokens;
-  if (params.max_tokens_per_second > 0) {
+  if (params.max_tokens_override > 0) {
+    num_possible_tokens =
+        std::min(params.max_tokens_override, max_context_tokens);
+  } else if (params.max_tokens_per_second > 0) {
     int32_t rate_limit = static_cast<int32_t>(num_feature_frames / 100.0 *
                                               params.max_tokens_per_second);
     num_possible_tokens = std::min(rate_limit, max_context_tokens);
@@ -185,7 +188,8 @@ OfflineWhisperGreedySearchDecoder::Decode(
     if (model_->IsMultiLingual())
       result.lang = model_->GetID2Lang().at(initial_tokens[1]);
     result.lang_probs = std::move(detected_lang_probs);
-    result.tokens = beam_->Decode(std::move(decoder_out), num_possible_tokens);
+    result.tokens = beam_->Decode(std::move(decoder_out), num_possible_tokens,
+                                  params.min_tokens);
     return {std::move(result)};
   }
 

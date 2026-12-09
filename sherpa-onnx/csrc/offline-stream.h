@@ -136,6 +136,10 @@ class OfflineStream {
   // flattened from a 2-D array of shape (num_frames, feat_dim).
   std::vector<float> GetFrames() const;
 
+  // Per-20ms-frame RMS energy in dBFS captured during AcceptWaveform (from
+  // normalized PCM samples in [-1, 1], independent of frontend feature type).
+  const std::vector<float> &FrameRmsDbfs() const;
+
   /** Set the recognition result for this stream. */
   void SetResult(const OfflineRecognitionResult &r);
 

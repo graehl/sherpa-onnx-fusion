@@ -74,6 +74,10 @@ struct AutoregressiveDecodeParams {
   // When true, disallow finishing with an empty transcript at step 0
   // (e.g. Canary's non-silence guard against issue #3919).
   bool forbid_empty = false;
+  // Optional lower bound on emitted tokens (from live speech duration) used
+  // when post-EOS continuation is enabled: while step < min_tokens, an early
+  // <eos> does not consume the eos_continue_steps budget.
+  int32_t min_tokens = 0;
 };
 
 // Shared autoregressive prefix beam search with external scorer fusion

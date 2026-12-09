@@ -19,6 +19,7 @@
 #include "sherpa-onnx/csrc/math.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/resample.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
@@ -149,6 +150,8 @@ class OfflineStream::Impl {
   }
 
   void AcceptWaveform(int32_t sampling_rate, const float *waveform, int32_t n) {
+    frame_rms_dbfs_ =
+        ComputeFrameRmsDbfs(waveform, n, sampling_rate, kSpeechRmsFrameMs);
     if (fa_) {
       fa_->AcceptWaveform(sampling_rate, waveform, n);
       return;
@@ -305,6 +308,8 @@ class OfflineStream::Impl {
     return features;
   }
 
+  const std::vector<float> &FrameRmsDbfs() const { return frame_rms_dbfs_; }
+
   void SetResult(const OfflineRecognitionResult &r) { r_ = r; }
 
   const OfflineRecognitionResult &GetResult() const { return r_; }
@@ -421,6 +426,8 @@ class OfflineStream::Impl {
   // used only when keep_samples_ == true
   std::vector<float> samples_;
 
+  std::vector<float> frame_rms_dbfs_;
+
   std::unordered_map<std::string, std::string> options_;
 
   std::shared_ptr<const EncoderOutputBatch> encoder_output_;
@@ -462,6 +469,10 @@ int32_t OfflineStream::WhisperFeatureFrames() const {
 
 std::vector<float> OfflineStream::GetFrames() const {
   return impl_->GetFrames();
+}
+
+const std::vector<float> &OfflineStream::FrameRmsDbfs() const {
+  return impl_->FrameRmsDbfs();
 }
 
 void OfflineStream::SetResult(const OfflineRecognitionResult &r) {

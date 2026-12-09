@@ -22,7 +22,7 @@ class OfflineWhisperBeamSearch {
                            const FusionConfig &fusion, int32_t width);
 
   std::vector<int32_t> Decode(OfflineWhisperModel::DecoderOutput initial,
-                              int32_t limit) const;
+                              int32_t limit, int32_t min_tokens = 0) const;
 
  private:
   OfflineWhisperModel *model_;

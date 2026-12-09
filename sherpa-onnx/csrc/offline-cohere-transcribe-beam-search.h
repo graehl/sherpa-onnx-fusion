@@ -28,6 +28,11 @@ class OfflineCohereTranscribeBeamSearch
       const std::vector<int64_t> &prompt, int32_t eos,
       int32_t num_feature_frames) override;
 
+  std::vector<OfflineCohereTranscribeDecoderResult> DecodeWithBounds(
+      Ort::Value cross_k, Ort::Value cross_v,
+      const std::vector<int64_t> &prompt, int32_t eos, int32_t max_tokens,
+      int32_t min_tokens);
+
  private:
   OfflineCohereTranscribeModel *model_;
   AutoregressiveBeamSearch search_;

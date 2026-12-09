@@ -19,6 +19,7 @@
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/offline-stream-encoder.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
@@ -168,11 +169,22 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
         max_tps > 0
             ? std::max<int32_t>(16, static_cast<int32_t>(seconds * max_tps))
             : meta.max_seq_len;
+    int32_t min_tokens = 0;
+    if (!config_.fusion.speech_token_bounds.empty()) {
+      SpeechTokenBoundsConfig sb_cfg;
+      if (SpeechTokenBoundsConfig::ParseJson(config_.fusion.speech_token_bounds,
+                                             &sb_cfg)) {
+        auto tb =
+            ComputeSpeechTokenBounds(*s, sb_cfg, meta.max_seq_len, max_tps);
+        max_tokens = tb.max_tokens;
+        min_tokens = tb.min_tokens;
+      }
+    }
 
     try {
       int64_t lang_id = ResolveLangId(*s);
-      auto tokens =
-          decoder_->Decode(std::move(audio_embeds), lang_id, max_tokens);
+      auto tokens = decoder_->Decode(std::move(audio_embeds), lang_id,
+                                     max_tokens, min_tokens);
       auto r = Convert(tokens);
       s->SetResult(r);
     } catch (const Ort::Exception &ex) {

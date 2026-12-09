@@ -21,6 +21,7 @@
 #include "sherpa-onnx/csrc/offline-model-config.h"
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 
 namespace sherpa_onnx {
@@ -203,9 +204,27 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
     try {
       auto cross_kv = model_->ForwardEncoder(std::move(mel));
 
-      auto results = decoder_->Decode(std::move(cross_kv.first),
-                                      std::move(cross_kv.second), prompt_ids,
-                                      eos, num_frames);
+      std::vector<OfflineCohereTranscribeDecoderResult> results;
+      if (!config_.fusion.speech_token_bounds.empty()) {
+        if (auto *beam = dynamic_cast<OfflineCohereTranscribeBeamSearch *>(
+                decoder_.get())) {
+          SpeechTokenBoundsConfig sb_cfg;
+          if (SpeechTokenBoundsConfig::ParseJson(
+                  config_.fusion.speech_token_bounds, &sb_cfg)) {
+            auto tb =
+                ComputeSpeechTokenBounds(*s, sb_cfg, model_->GetMaxSeqLen(),
+                                         /*fallback_max_tokens_per_second=*/12);
+            results = beam->DecodeWithBounds(
+                std::move(cross_kv.first), std::move(cross_kv.second),
+                prompt_ids, eos, tb.max_tokens, tb.min_tokens);
+          }
+        }
+      }
+      if (results.empty()) {
+        results = decoder_->Decode(std::move(cross_kv.first),
+                                   std::move(cross_kv.second), prompt_ids, eos,
+                                   num_frames);
+      }
 
       auto r = Convert(results[0], symbol_table_);
       s->SetResult(r);

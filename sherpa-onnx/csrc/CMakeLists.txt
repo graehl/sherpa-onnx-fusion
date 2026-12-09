@@ -12,6 +12,7 @@ endif()
 
 set(sources
   autoregressive-beam-search.cc
+  speech-token-bounds.cc
   base64-decode.cc
   batching-metadata.cc
   bbpe.cc

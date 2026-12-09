@@ -70,6 +70,20 @@ struct FusionConfig {
   int32_t waiting_max_active = 0;
   float waiting_score_beam = 0;
 
+  // Autoregressive beam search: gated post-EOS continuation ("quasi-beam").
+  // When eos_continue_steps > 0, best_finished is tracked outside `beam` and
+  // decoding may continue up to this many extra steps while trailing
+  // best_finished (0 disables with zero extra bookkeeping).
+  int32_t eos_continue_steps = 0;
+  // Aggressive early stop when eos_continue_steps > 0: terminate immediately
+  // if best_finished.score - beam.front().score > eos_continue_margin (<= 0
+  // disables the margin check).
+  float eos_continue_margin = 0.0f;
+  // Optional JSON object (or `@path.json`) configuring SpeechTokenBoundsConfig
+  // for estimating live speech duration (excising >0.5s silence/noise) and
+  // deriving safe [min_tokens, max_tokens] per utterance.
+  std::string speech_token_bounds;
+
   void Register(ParseOptions *po);
   bool Validate() const;
   std::string ToString() const;

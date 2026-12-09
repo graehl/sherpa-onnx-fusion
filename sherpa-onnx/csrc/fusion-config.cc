@@ -10,6 +10,7 @@
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/option-collection.h"
 #include "sherpa-onnx/csrc/option-json.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 
 namespace sherpa_onnx {
 
@@ -95,6 +96,19 @@ void FusionConfig::Register(ParseOptions *po) {
                "With --prune-waiting: a waiting hypothesis is kept only "
                "within this score of its list's best; 0 for half of "
                "--score-beam.");
+  po->Register("eos-continue-steps", &eos_continue_steps,
+               "Used only when decoding_method is prefix_beam_search for "
+               "autoregressive models. When > 0, track the best finished "
+               "hypothesis outside the active beam and allow up to this many "
+               "extra decoder steps while trailing it (0 disables).");
+  po->Register("eos-continue-margin", &eos_continue_margin,
+               "With --eos-continue-steps > 0: aggressive early stop once the "
+               "best active prefix falls more than this score below the best "
+               "finished hypothesis (<= 0 disables).");
+  po->Register("speech-token-bounds", &speech_token_bounds,
+               "Optional JSON object (or @path.json) specifying safe "
+               "[min_tokens, max_tokens] from estimated live speech duration "
+               "(excising silence/noise intervals > min_silence_seconds).");
 }
 
 bool FusionConfig::Validate() const {
@@ -130,6 +144,22 @@ bool FusionConfig::Validate() const {
                      blank_skip_threshold);
     return false;
   }
+  if (eos_continue_steps < 0) {
+    SHERPA_ONNX_LOGE("--eos-continue-steps must be >= 0. Given: %d",
+                     eos_continue_steps);
+    return false;
+  }
+  if (!(eos_continue_margin >= 0.0f)) {
+    SHERPA_ONNX_LOGE("--eos-continue-margin must be >= 0. Given: %g",
+                     eos_continue_margin);
+    return false;
+  }
+  if (!speech_token_bounds.empty()) {
+    SpeechTokenBoundsConfig parsed;
+    if (!SpeechTokenBoundsConfig::ParseJson(speech_token_bounds, &parsed)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -157,7 +187,10 @@ std::string FusionConfig::ToString() const {
   os << "trace_nbest=" << trace_nbest << ", ";
   os << "prune_waiting=" << (prune_waiting ? "True" : "False") << ", ";
   os << "waiting_max_active=" << waiting_max_active << ", ";
-  os << "waiting_score_beam=" << waiting_score_beam << ")";
+  os << "waiting_score_beam=" << waiting_score_beam << ", ";
+  os << "eos_continue_steps=" << eos_continue_steps << ", ";
+  os << "eos_continue_margin=" << eos_continue_margin << ", ";
+  os << "speech_token_bounds=\"" << speech_token_bounds << "\")";
   return os.str();
 }
 
