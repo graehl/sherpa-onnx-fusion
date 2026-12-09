@@ -15,15 +15,6 @@
 namespace sherpa_onnx {
 namespace {
 
-bool IsSpecialPiece(int32_t, const std::string &s) {
-  if (s.empty()) return true;
-  if (s.size() >= 4 && s[0] == '<' && s[1] == '|' && s[s.size() - 2] == '|' &&
-      s.back() == '>') {
-    return true;
-  }
-  return s == "<pad>" || s == "<unk>" || s == "<s>" || s == "</s>";
-}
-
 using Cache = std::pair<Ort::Value, Ort::Value>;
 
 class CohereStepper : public AutoregressiveStepper {
@@ -99,7 +90,7 @@ OfflineCohereTranscribeBeamSearch::OfflineCohereTranscribeBeamSearch(
     : model_(model),
       search_(symbols,
               {model->VocabSize(), WordStartMarker::kSentencePieceOrSpace,
-               IsSpecialPiece},
+               IsDefaultSpecialPiece},
               fusion, width) {}
 
 std::vector<OfflineCohereTranscribeDecoderResult>

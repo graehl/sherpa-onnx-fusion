@@ -87,14 +87,15 @@ static bool ValidateOfflineRecognizerConfig(
     const OfflineRecognizerConfig &config, const Exists &exists,
     const ValidateLM &validate_lm, const ValidateHR &validate_hr,
     const ValidateModel &validate_model) {
-  if (config.decoding_method == "modified_beam_search" &&
-      !config.lm_config.model.empty()) {
+  if (config.decoding_method == "modified_beam_search" ||
+      config.decoding_method == "beam_search") {
     if (config.max_active_paths <= 0) {
       SHERPA_ONNX_LOGE("max_active_paths is less than 0! Given: %d",
                        config.max_active_paths);
       return false;
     }
-    if (!validate_lm()) {
+    if (config.decoding_method == "modified_beam_search" &&
+        !config.lm_config.model.empty() && !validate_lm()) {
       return false;
     }
   }

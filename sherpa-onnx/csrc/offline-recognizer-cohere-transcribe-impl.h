@@ -76,8 +76,7 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
   void Init() {
     if (config_.decoding_method == "modified_beam_search" ||
         config_.decoding_method == "prefix_beam_search" ||
-        config_.decoding_method == "beam_search" ||
-        !config_.fusion.scorers.empty()) {
+        config_.decoding_method == "beam_search") {
       decoder_ = std::make_unique<OfflineCohereTranscribeBeamSearch>(
           model_.get(), symbol_table_, config_.fusion,
           config_.max_active_paths);

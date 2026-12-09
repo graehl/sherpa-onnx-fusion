@@ -32,6 +32,16 @@ std::vector<float> ExtractWeights(const FusionConfig &fusion) {
 
 }  // namespace
 
+bool IsDefaultSpecialPiece(int32_t /*id*/, const std::string &piece) {
+  if (piece.empty()) return true;
+  if (piece.size() >= 4 && piece[0] == '<' && piece[1] == '|' &&
+      piece[piece.size() - 2] == '|' && piece.back() == '>') {
+    return true;
+  }
+  return piece == "<pad>" || piece == "<unk>" || piece == "<s>" ||
+         piece == "</s>" || piece == "<blk>";
+}
+
 SearchToken DecodeUtf8Piece(const std::string &bytes,
                             WordStartMarker word_start, bool lower,
                             std::string *unfinished_suffix) {
