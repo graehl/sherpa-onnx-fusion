@@ -11,6 +11,7 @@ if(SHERPA_ONNX_ENABLE_PYTHON)
 endif()
 
 set(sources
+  autoregressive-beam-search.cc
   base64-decode.cc
   batching-metadata.cc
   bbpe.cc
@@ -881,6 +882,7 @@ endif()
 
 if(SHERPA_ONNX_ENABLE_TESTS)
   set(sherpa_onnx_test_srcs
+    autoregressive-beam-search-test.cc
     cat-test.cc
     circular-buffer-test.cc
     context-graph-test.cc
