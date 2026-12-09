@@ -153,6 +153,8 @@ std::string FusionConfig::ToString() const {
   os << "blank_skip_threshold=" << blank_skip_threshold << ", ";
   os << "score_beam=" << score_beam << ", ";
   os << "trace_survival=" << (trace_survival ? "True" : "False") << ", ";
+  os << "trace_nbest_out=\"" << trace_nbest_out << "\", ";
+  os << "trace_nbest=" << trace_nbest << ", ";
   os << "prune_waiting=" << (prune_waiting ? "True" : "False") << ", ";
   os << "waiting_max_active=" << waiting_max_active << ", ";
   os << "waiting_score_beam=" << waiting_score_beam << ")";

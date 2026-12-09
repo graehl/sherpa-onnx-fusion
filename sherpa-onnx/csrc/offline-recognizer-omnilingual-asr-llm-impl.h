@@ -52,8 +52,7 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
     int32_t width = 1;
     if (config_.decoding_method == "modified_beam_search" ||
         config_.decoding_method == "prefix_beam_search" ||
-        config_.decoding_method == "beam_search" ||
-        !config_.fusion.scorers.empty()) {
+        config_.decoding_method == "beam_search") {
       width = std::max<int32_t>(1, config_.max_active_paths);
     } else if (config_.decoding_method != "greedy_search") {
       SHERPA_ONNX_LOGE(
@@ -128,6 +127,10 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
       int32_t item = 0;
       auto batch = s->TakeEncoderOutput(&item);
       num_frames = batch->Frames(item);
+      if (num_frames <= 0) {
+        s->SetResult({});
+        return;
+      }
       int64_t dim = batch->Dim();
       std::array<int64_t, 3> shape{1, num_frames, dim};
       audio_embeds =

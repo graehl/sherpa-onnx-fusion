@@ -209,7 +209,15 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
       const size_t stride = static_cast<size_t>(max_frames) * feat_dim;
       std::fill(p, p + batch * stride, adapter_.padding_value);
       for (size_t k = first; k != end; ++k, p += stride) {
-        std::copy(segments[k].features.begin(), segments[k].features.end(), p);
+        if (segments[k].num_frames > max_frames) {
+          SHERPA_ONNX_LOGE(
+              "Encoder input (%d frames) exceeds fixed encoder length (%d); "
+              "truncating. Set --encoder.window.seconds for longer audio.",
+              segments[k].num_frames, max_frames);
+          lengths[k - first] = max_frames;
+        }
+        const size_t copy_elems = std::min(segments[k].features.size(), stride);
+        std::copy_n(segments[k].features.data(), copy_elems, p);
       }
     }
     std::array<int64_t, 1> length_shape = {batch};
@@ -233,21 +241,23 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     outputs.push_back(
         std::make_shared<EncoderOutputBatch>(std::move(out[0]), out[1]));
   };
-  if (adapter_.batch_equal_lengths) {
+  if (adapter_.batch_equal_lengths || adapter_.batch) {
     for (size_t first = 0; first < segments.size();) {
       size_t end = first + 1;
-      const int32_t max_batch =
-          adapter_.max_batch_size ? adapter_.max_batch_size : n;
+      const size_t max_batch =
+          adapter_.max_batch_size > 0
+              ? static_cast<size_t>(adapter_.max_batch_size)
+              : segments.size();
       while (adapter_.batch && end < segments.size() &&
-             end - first < static_cast<size_t>(max_batch) &&
-             PaddedLength(segments[end].num_frames) ==
-                 PaddedLength(segments[first].num_frames))
+             end - first < max_batch &&
+             (!adapter_.batch_equal_lengths ||
+              PaddedLength(segments[end].num_frames) ==
+                  PaddedLength(segments[first].num_frames))) {
         ++end;
+      }
       run(first, end);
       first = end;
     }
-  } else if (adapter_.batch) {
-    run(0, segments.size());
   } else {
     for (size_t k = 0; k != segments.size(); ++k) run(k, k + 1);
   }

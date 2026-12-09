@@ -14,15 +14,6 @@
 namespace sherpa_onnx {
 namespace {
 
-bool IsSpecialPiece(int32_t, const std::string &s) {
-  if (s.empty()) return true;
-  if (s.size() >= 4 && s[0] == '<' && s[1] == '|' && s[s.size() - 2] == '|' &&
-      s.back() == '>') {
-    return true;
-  }
-  return s == "<pad>" || s == "<unk>" || s == "<s>" || s == "</s>";
-}
-
 using Cache = std::vector<Ort::Value>;
 
 class CanaryStepper : public AutoregressiveStepper {
@@ -91,7 +82,7 @@ OfflineCanaryBeamSearch::OfflineCanaryBeamSearch(OfflineCanaryModel *model,
     : model_(model),
       search_(symbols,
               {model->GetModelMetadata().vocab_size,
-               WordStartMarker::kSentencePieceOrSpace, IsSpecialPiece},
+               WordStartMarker::kSentencePieceOrSpace, IsDefaultSpecialPiece},
               fusion, width) {}
 
 std::vector<int32_t> OfflineCanaryBeamSearch::Decode(

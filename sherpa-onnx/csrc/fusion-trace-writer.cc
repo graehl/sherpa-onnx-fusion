@@ -90,12 +90,17 @@ FusionTraceWriter::FusionTraceWriter(const FusionConfig &config,
 }
 
 FusionTraceWriter::~FusionTraceWriter() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (out_.is_open()) {
-    out_.flush();
-    out_.close();
+  try {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (out_.is_open()) {
+      out_.flush();
+      out_.close();
+    }
+    WriteMetaLocked();
+  } catch (const std::exception &ex) {
+    SHERPA_ONNX_LOGE("Failed to finalize fusion trace '%s': %s",
+                     nbest_path_.c_str(), ex.what());
   }
-  WriteMetaLocked();
 }
 
 std::string FusionTraceWriter::RenderText(
@@ -178,7 +183,8 @@ void FusionTraceWriter::RecordTransducer(
       rec["req_dom_score_beam"] = hyp.required_dominant.gap;
       rec["req_dom_max_active"] = hyp.required_dominant.rank;
     }
-    out_ << rec.dump() << '\n';
+    out_ << rec.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+         << '\n';
   }
 }
 
@@ -239,7 +245,8 @@ void FusionTraceWriter::WriteMetaLocked() {
        }},
       {"is_oracle_run", false},
   };
-  meta << doc.dump(2) << '\n';
+  meta << doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)
+       << '\n';
 }
 
 }  // namespace sherpa_onnx

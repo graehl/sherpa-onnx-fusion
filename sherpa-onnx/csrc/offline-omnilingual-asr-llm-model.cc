@@ -53,7 +53,12 @@ void ParseLangMapping(const std::string &raw,
       std::string code = raw.substr(pos, colon - pos);
       std::string id_str = raw.substr(colon + 1, comma - colon - 1);
       if (!code.empty() && !id_str.empty()) {
-        (*out)[std::move(code)] = std::stoll(id_str);
+        try {
+          (*out)[std::move(code)] = std::stoll(id_str);
+        } catch (const std::exception &) {
+          SHERPA_ONNX_LOGE("Ignoring malformed lang_mapping entry '%s:%s'",
+                           code.c_str(), id_str.c_str());
+        }
       }
     }
     pos = comma + 1;
@@ -179,7 +184,7 @@ class OfflineOmnilingualAsrLlmModel::Impl {
   }
   int32_t FixedEncoderSamples() const { return fixed_samples_; }
   int32_t FixedEncoderBatch() const { return fixed_batch_; }
-  bool CanBatchEncoder() const { return true; }
+  bool CanBatchEncoder() const { return fixed_batch_ > 1; }
 
  private:
   void InitDecoder(void *model_data, size_t model_data_length) {

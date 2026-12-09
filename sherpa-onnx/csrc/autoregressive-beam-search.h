@@ -32,6 +32,11 @@ struct AutoregressiveVocabSpec {
   std::function<bool(int32_t id, const std::string &piece)> is_special;
 };
 
+// Shared special-token filter for SentencePiece / AED vocabularies: returns
+// true for empty strings, <|...|> control tokens, and
+// <pad>/<unk>/<s>/</s>/<blk>.
+bool IsDefaultSpecialPiece(int32_t id, const std::string &piece);
+
 // Decodes a token piece (possibly prefixed by a parent hypothesis's unfinished
 // UTF-8 byte suffix) into Unicode scalars for character scorers. Any trailing
 // incomplete multi-byte UTF-8 sequence is written to `unfinished_suffix`.
