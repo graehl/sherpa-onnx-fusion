@@ -44,13 +44,9 @@ Whisper and Cohere (~50–80 lines each):
 - **FireRedASR AED**: already has virtual `OfflineFireRedAsrDecoder`.
   - `Initial()` prefills `meta_data.sos_id`; `Step()` advances with
     `ForwardDecoder`. `eos = meta_data.eos_id`.
-- **Canary**: no virtual `OfflineCanaryDecoder` base (greedy loop lives in
-  `OfflineRecognizerCanaryImpl::DecodeStream`), so add a fork-only
-  `OfflineCanaryBeamSearch` member and branch in `DecodeStream`.
-  - `ForwardDecoder` returns `(logits, std::vector<Ort::Value> states)`.
-  - Preserve `SelectCanaryFirstToken`'s non-silence guard (issue #3919) by
-    masking `logits[eos]` in `Initial()` when `has_signal` is true.
-  - SentencePiece vocabulary (`kSentencePieceOrSpace`).
+- **Canary** *(implemented)*: wired via fork-only `OfflineCanaryBeamSearch`
+  (`sherpa-onnx/csrc/offline-canary-beam-search.{h,cc}`) with `forbid_empty`
+  preserving `SelectCanaryFirstToken`'s non-silence guard (issue #3919).
 
 ### Tier 2 — In-place fixed-size KV cache (needs cache-branching strategy)
 

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/offline-canary-beam-search.h"
 #include "sherpa-onnx/csrc/offline-canary-model.h"
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
@@ -204,27 +205,35 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
 
     bool has_signal = CanaryHasSignal(frames.data(), frames.size());
 
-    std::vector<int32_t> tokens = {SelectCanaryFirstToken(
-        logits.GetTensorData<float>(), meta.vocab_size, eos, has_signal)};
-
     // Assume 30 tokens per second. It is to avoid the following for loop
     // running indefinitely.
     int32_t num_tokens =
         static_cast<int32_t>(num_feature_frames / 100.0 * 30) + 1;
 
-    for (int32_t i = 1; i <= num_tokens; ++i) {
-      if (tokens.back() == eos) {
-        break;
+    std::vector<int32_t> tokens;
+    if (beam_) {
+      tokens = beam_->Decode(
+          std::move(logits), std::move(decoder_states), std::move(enc_states),
+          std::move(enc_mask), static_cast<int32_t>(decoder_input.size()), eos,
+          num_tokens, has_signal);
+    } else {
+      tokens = {SelectCanaryFirstToken(logits.GetTensorData<float>(),
+                                       meta.vocab_size, eos, has_signal)};
+
+      for (int32_t i = 1; i <= num_tokens; ++i) {
+        if (tokens.back() == eos) {
+          break;
+        }
+
+        std::tie(logits, decoder_states) = RunDecoder(
+            tokens.back(), decoder_input.size() + i - 1,
+            std::move(decoder_states), View(&enc_states), View(&enc_mask));
+        tokens.push_back(GetMaxTokenId(&logits));
       }
 
-      std::tie(logits, decoder_states) = RunDecoder(
-          tokens.back(), decoder_input.size() + i - 1,
-          std::move(decoder_states), View(&enc_states), View(&enc_mask));
-      tokens.push_back(GetMaxTokenId(&logits));
+      // remove the last eos token
+      tokens.pop_back();
     }
-
-    // remove the last eos token
-    tokens.pop_back();
 
     auto r = Convert(tokens);
 
@@ -400,12 +409,29 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
                        symbol_table_.NumSymbols(), meta.vocab_size);
       SHERPA_ONNX_EXIT(-1);
     }
+
+    if (config_.decoding_method == "modified_beam_search" ||
+        config_.decoding_method == "prefix_beam_search" ||
+        config_.decoding_method == "beam_search" ||
+        !config_.fusion.scorers.empty()) {
+      beam_ = std::make_unique<OfflineCanaryBeamSearch>(
+          model_.get(), symbol_table_, config_.fusion,
+          config_.max_active_paths);
+    } else if (config_.decoding_method != "greedy_search") {
+      SHERPA_ONNX_LOGE(
+          "Unsupported decoding_method for Canary: '%s' "
+          "(expected greedy_search, modified_beam_search, or "
+          "prefix_beam_search)",
+          config_.decoding_method.c_str());
+      SHERPA_ONNX_EXIT(-1);
+    }
   }
 
  private:
   OfflineRecognizerConfig config_;
   SymbolTable symbol_table_;
   std::unique_ptr<OfflineCanaryModel> model_;
+  std::unique_ptr<OfflineCanaryBeamSearch> beam_;
 };
 
 }  // namespace sherpa_onnx

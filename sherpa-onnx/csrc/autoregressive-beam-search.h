@@ -66,6 +66,9 @@ struct AutoregressiveDecodeParams {
   // excluded from continuation candidates.
   int32_t candidate_vocab_size = 0;
   int32_t max_tokens = 0;
+  // When true, disallow finishing with an empty transcript at step 0
+  // (e.g. Canary's non-silence guard against issue #3919).
+  bool forbid_empty = false;
 };
 
 // Shared autoregressive prefix beam search with external scorer fusion

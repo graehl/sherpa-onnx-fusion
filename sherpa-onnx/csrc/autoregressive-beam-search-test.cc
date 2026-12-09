@@ -183,5 +183,34 @@ TEST(AutoregressiveBeamSearch, ScoresEosAtTokenLimitAndSkipsSpecials) {
   EXPECT_EQ(tokens, (std::vector<int32_t>{2}));
 }
 
+TEST(AutoregressiveBeamSearch, ForbidEmptySuppressesStepZeroEos) {
+  auto symbols = MakeSymbols({"a", "<|endoftext|>"});
+  AutoregressiveVocabSpec vocab;
+  vocab.vocab_size = 2;
+  vocab.word_start = WordStartMarker::kSentencePieceOrSpace;
+
+  FusionConfig fusion;
+  fusion.token_candidates = 2;
+  AutoregressiveBeamSearch search(symbols, vocab, fusion, /*width=*/2);
+
+  // EOS has the highest logit at step 0, then EOS again at step 1.
+  PrefixStepper stepper([](const std::vector<int32_t> &prefix) {
+    if (prefix.empty()) return std::vector<float>{1.0f, 9.0f};
+    return std::vector<float>{-5.0f, 5.0f};
+  });
+
+  auto allowed_empty = search.Decode(&stepper, {/*eos_id=*/1,
+                                                /*candidate_vocab_size=*/0,
+                                                /*max_tokens=*/4,
+                                                /*forbid_empty=*/false});
+  EXPECT_TRUE(allowed_empty.empty());
+
+  auto non_empty = search.Decode(&stepper, {/*eos_id=*/1,
+                                            /*candidate_vocab_size=*/0,
+                                            /*max_tokens=*/4,
+                                            /*forbid_empty=*/true});
+  EXPECT_EQ(non_empty, (std::vector<int32_t>{0}));
+}
+
 }  // namespace
 }  // namespace sherpa_onnx
