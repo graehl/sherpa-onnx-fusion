@@ -71,6 +71,10 @@ class OfflineCanaryModel {
 
   OfflineCanaryModelMetaData &GetModelMetadata();
 
+  int32_t FixedEncoderFrames() const;
+  int32_t FixedEncoderBatch() const;
+  bool CanBatchEncoder() const;
+
  private:
   class Impl;
   std::unique_ptr<Impl> impl_;
