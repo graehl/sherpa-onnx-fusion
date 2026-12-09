@@ -58,6 +58,9 @@ struct OfflineEncoderAdapter {
                                         std::vector<int64_t>)>
       encode_at;
   int32_t max_batch_size = 0;  // 0 for an unrestricted batch
+  // When > 0, overrides stream->FeatureDim() (e.g. 1 for raw-waveform
+  // streams where FeatureDim() returns sample count).
+  int32_t fixed_feat_dim = 0;
 };
 
 // Runs an offline model's encoder for streams and keeps each stream's

@@ -35,6 +35,7 @@
 #include "sherpa-onnx/csrc/offline-recognizer-kaldi-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-moonshine-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-moonshine-v2-impl.h"
+#include "sherpa-onnx/csrc/offline-recognizer-omnilingual-asr-llm-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-paraformer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-paraformer-tpl-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h"
@@ -259,6 +260,10 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
 
   if (!config.model_config.paraformer.model.empty()) {
     return std::make_unique<OfflineRecognizerParaformerImpl>(config);
+  }
+
+  if (!config.model_config.omnilingual_llm.encoder.empty()) {
+    return std::make_unique<OfflineRecognizerOmnilingualAsrLlmImpl>(config);
   }
 
   if (!config.model_config.nemo_ctc.model.empty() ||
@@ -633,6 +638,11 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
 
   if (!config.model_config.paraformer.model.empty()) {
     return std::make_unique<OfflineRecognizerParaformerImpl>(mgr, config);
+  }
+
+  if (!config.model_config.omnilingual_llm.encoder.empty()) {
+    return std::make_unique<OfflineRecognizerOmnilingualAsrLlmImpl>(mgr,
+                                                                    config);
   }
 
   if (!config.model_config.nemo_ctc.model.empty() ||

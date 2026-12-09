@@ -122,7 +122,9 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
   }
   if (todo.empty()) return;
 
-  const int32_t feat_dim = todo[0]->FeatureDim();
+  const int32_t feat_dim = adapter_.fixed_feat_dim > 0
+                               ? adapter_.fixed_feat_dim
+                               : todo[0]->FeatureDim();
   const int32_t grid = adapter_.subsampling_factor;
   const bool per_utterance = config_.normalize == "utterance";
   auto Normalize = [this](float *f, int32_t num_frames, int32_t dim) {

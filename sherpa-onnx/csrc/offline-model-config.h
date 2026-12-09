@@ -19,6 +19,7 @@
 #include "sherpa-onnx/csrc/offline-moonshine-model-config.h"
 #include "sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.h"
 #include "sherpa-onnx/csrc/offline-omnilingual-asr-ctc-model-config.h"
+#include "sherpa-onnx/csrc/offline-omnilingual-asr-llm-model-config.h"
 #include "sherpa-onnx/csrc/offline-paraformer-model-config.h"
 #include "sherpa-onnx/csrc/offline-sense-voice-model-config.h"
 #include "sherpa-onnx/csrc/offline-tdnn-model-config.h"
@@ -45,6 +46,7 @@ struct OfflineModelConfig {
   OfflineCanaryModelConfig canary;
   OfflineCohereTranscribeModelConfig cohere_transcribe;
   OfflineOmnilingualAsrCtcModelConfig omnilingual;
+  OfflineOmnilingualAsrLlmModelConfig omnilingual_llm;
   OfflineFunASRNanoModelConfig funasr_nano;
   OfflineMedAsrCtcModelConfig medasr;
   OfflineFireRedAsrCtcModelConfig fire_red_asr_ctc;

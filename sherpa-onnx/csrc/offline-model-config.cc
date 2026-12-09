@@ -28,6 +28,7 @@ void OfflineModelConfig::Register(ParseOptions *po) {
   canary.Register(po);
   cohere_transcribe.Register(po);
   omnilingual.Register(po);
+  omnilingual_llm.Register(po);
   funasr_nano.Register(po);
   medasr.Register(po);
   fire_red_asr_ctc.Register(po);
@@ -222,6 +223,11 @@ static bool ValidateOfflineModelConfig(const OfflineModelConfig &config,
     return validate(config.omnilingual);
   }
 
+  if (!config.omnilingual_llm.encoder.empty() ||
+      !config.omnilingual_llm.decoder.empty()) {
+    return validate(config.omnilingual_llm);
+  }
+
   if (!config.funasr_nano.encoder_adaptor.empty()) {
     return validate(config.funasr_nano);
   }
@@ -348,6 +354,7 @@ std::string OfflineModelConfig::ToString() const {
   os << "canary=" << canary.ToString() << ", ";
   os << "cohere_transcribe=" << cohere_transcribe.ToString() << ", ";
   os << "omnilingual=" << omnilingual.ToString() << ", ";
+  os << "omnilingual_llm=" << omnilingual_llm.ToString() << ", ";
   os << "funasr_nano=" << funasr_nano.ToString() << ", ";
   os << "medasr=" << medasr.ToString() << ", ";
   os << "fire_red_asr_ctc=" << fire_red_asr_ctc.ToString() << ", ";
