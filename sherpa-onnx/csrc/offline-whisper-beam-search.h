@@ -5,13 +5,12 @@
 #ifndef SHERPA_ONNX_CSRC_OFFLINE_WHISPER_BEAM_SEARCH_H_
 #define SHERPA_ONNX_CSRC_OFFLINE_WHISPER_BEAM_SEARCH_H_
 
-#include <memory>
-#include <string>
+#include <cstdint>
 #include <vector>
 
+#include "sherpa-onnx/csrc/autoregressive-beam-search.h"
 #include "sherpa-onnx/csrc/fusion-config.h"
 #include "sherpa-onnx/csrc/offline-whisper-model.h"
-#include "sherpa-onnx/csrc/scored-prefix-trie.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
 
 namespace sherpa_onnx {
@@ -27,13 +26,7 @@ class OfflineWhisperBeamSearch {
 
  private:
   OfflineWhisperModel *model_;
-  FusionConfig fusion_;
-  int32_t width_;
-  std::vector<std::string> pieces_;
-  std::shared_ptr<SearchVocabulary> vocabulary_;
-  std::vector<std::unique_ptr<Scorer>> owned_;
-  std::vector<Scorer *> scorers_;
-  std::vector<float> weights_;
+  AutoregressiveBeamSearch search_;
 };
 
 }  // namespace sherpa_onnx
