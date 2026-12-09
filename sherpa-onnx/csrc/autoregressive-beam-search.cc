@@ -154,7 +154,6 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
                                     parent.cache, &logits);
       const int32_t logit_size = static_cast<int32_t>(logits.size());
       LogSoftmax(logits.data(), logit_size);
-      end.acoustic += logits[eos];
 
       if (step < limit) {
         const int32_t cand_limit =
@@ -177,8 +176,11 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
           next.push_back(std::move(child));
         }
       }
-      end_nodes.push_back(end.node);
-      ends.push_back(std::move(end));
+      if (!(params.forbid_empty && step == 0)) {
+        end.acoustic += logits[eos];
+        end_nodes.push_back(end.node);
+        ends.push_back(std::move(end));
+      }
     }
 
     for (size_t s = 0; s < scorers_.size(); ++s) {

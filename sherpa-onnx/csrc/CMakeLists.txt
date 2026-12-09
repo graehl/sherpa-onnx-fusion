@@ -46,6 +46,7 @@ set(sources
   lodr-fst.cc
   math.cc
   normal-data-generator.cc
+  offline-canary-beam-search.cc
   offline-canary-model-config.cc
   offline-canary-model.cc
   offline-cohere-transcribe-beam-search.cc
