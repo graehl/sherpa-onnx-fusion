@@ -141,6 +141,11 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
       f.resize(static_cast<size_t>(num_frames) * feat_dim,
                adapter_.padding_value);
     }
+    if (adapter_.continue_short_input && audio_frames > 0 &&
+        num_frames < adapter_.fixed_input_frames) {
+      ContinueWithQuietFrames(&f, feat_dim, adapter_.fixed_input_frames);
+      audio_frames = num_frames = adapter_.fixed_input_frames;
+    }
     std::vector<int32_t> starts = {0};
     if (Windowed() && num_frames > schedule_.window) {
       // Per frame, the sum of its features: low means quiet.
@@ -308,6 +313,36 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     stream->SetEncoderOutput(
         std::make_shared<EncoderOutputBatch>(std::move(values), total, dim), 0);
     first = end;
+  }
+}
+
+void ContinueWithQuietFrames(std::vector<float> *features, int32_t dim,
+                             int32_t total_frames) {
+  const auto frames = static_cast<int32_t>(features->size() / dim);
+  if (frames == 0 || frames >= total_frames) return;
+  std::vector<float> loudness(frames);
+  for (int32_t t = 0; t != frames; ++t) {
+    const float *row = features->data() + static_cast<size_t>(t) * dim;
+    loudness[t] = std::accumulate(row, row + dim, 0.0f);
+  }
+  std::vector<int32_t> quiet(frames);
+  std::iota(quiet.begin(), quiet.end(), 0);
+  const int32_t keep = std::max(1, frames / 20);
+  std::partial_sort(
+      quiet.begin(), quiet.begin() + keep, quiet.end(),
+      [&](int32_t a, int32_t b) {
+        return loudness[a] != loudness[b] ? loudness[a] < loudness[b] : a < b;
+      });
+  features->resize(static_cast<size_t>(total_frames) * dim);
+  // A linear congruential sequence, so that a recording always continues
+  // the same way on every platform.
+  uint32_t state = 1;
+  for (int32_t t = frames; t != total_frames; ++t) {
+    state = state * 1664525u + 1013904223u;
+    const float *from = features->data() +
+                        static_cast<size_t>(quiet[(state >> 8) % keep]) * dim;
+    std::copy(from, from + dim,
+              features->data() + static_cast<size_t>(t) * dim);
   }
 }
 

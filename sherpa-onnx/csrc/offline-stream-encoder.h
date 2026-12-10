@@ -53,6 +53,12 @@ struct OfflineEncoderAdapter {
   // item is longer. Batch only items of the same padded input length.
   bool batch_equal_lengths = false;
   int32_t fixed_input_frames = 0;
+  // For a fixed-length encoder without a length mask, whose attention takes
+  // padding for audio: an utterance shorter than fixed_input_frames is
+  // continued to that length with frames drawn from its own quietest ones,
+  // as a recording followed by its room tone. The continuation is normalized
+  // with the utterance and every output frame is valid.
+  bool continue_short_input = false;
   // As encode, with each item's absolute start on the encoder output grid.
   std::function<std::vector<Ort::Value>(Ort::Value, Ort::Value,
                                         std::vector<int64_t>)>
@@ -112,6 +118,13 @@ class OfflineStreamEncoder {
 void MoveStreamNormalizationToEncoder(const OfflineEncoderConfig &config,
                                       FeatureExtractorConfig *feat_config,
                                       OfflineEncoderAdapter *adapter);
+
+// Continues features of `dim` values a frame to total_frames with frames
+// drawn from the quietest twentieth of them (by summed feature value), in a
+// fixed pseudo-random order: stationary noise at the recording's own floor.
+// Features that are empty or already that long are left as they are.
+void ContinueWithQuietFrames(std::vector<float> *features, int32_t dim,
+                             int32_t total_frames);
 
 // Whether any of the n streams holds an encoder output.
 bool AnyHasEncoderOutput(OfflineStream **ss, int32_t n);

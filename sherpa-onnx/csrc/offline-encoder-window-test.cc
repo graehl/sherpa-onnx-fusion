@@ -468,6 +468,62 @@ TEST(OfflineStreamEncoder, PadsInputsToTheAllowedLengths) {
   ExpectNear(out, EncodeAll({}, true, nullptr, &plain_whole), 0);
 }
 
+TEST(ContinueWithQuietFrames, DrawsFromTheQuietestFrames) {
+  // 40 frames of 2 values; frame t holds t + 10, except the two quietest.
+  std::vector<float> f(80);
+  for (int32_t t = 0; t != 40; ++t) f[2 * t] = f[2 * t + 1] = t + 10.0f;
+  f[2 * 7] = f[2 * 7 + 1] = 1;
+  f[2 * 31] = f[2 * 31 + 1] = 2;
+  const std::vector<float> audio = f;
+  ContinueWithQuietFrames(&f, 2, 100);
+  ASSERT_EQ(f.size(), 200u);
+  EXPECT_TRUE(std::equal(audio.begin(), audio.end(), f.begin()));
+  int32_t sevens = 0, thirty_ones = 0;
+  for (int32_t t = 40; t != 100; ++t) {
+    ASSERT_EQ(f[2 * t], f[2 * t + 1]);
+    sevens += f[2 * t] == 1;
+    thirty_ones += f[2 * t] == 2;
+  }
+  EXPECT_EQ(sevens + thirty_ones, 60);
+  EXPECT_GT(sevens, 0);
+  EXPECT_GT(thirty_ones, 0);
+
+  std::vector<float> again = audio;
+  ContinueWithQuietFrames(&again, 2, 100);
+  EXPECT_EQ(again, f);
+  ContinueWithQuietFrames(&again, 2, 60);  // already longer
+  EXPECT_EQ(again, f);
+  std::vector<float> empty;
+  ContinueWithQuietFrames(&empty, 2, 100);
+  EXPECT_TRUE(empty.empty());
+}
+
+TEST(OfflineStreamEncoder, ContinuesAShortInputOfAFixedUnmaskedEncoder) {
+  LocalEncoder encoder;
+  OfflineEncoderAdapter adapter;
+  adapter.encode = [&encoder](Ort::Value x, Ort::Value x_length) {
+    return encoder.Encode(std::move(x), std::move(x_length));
+  };
+  adapter.subsampling_factor = kGrid;
+  adapter.batch = false;
+  adapter.allocator = encoder.allocator;
+  adapter.fixed_input_frames = 400;
+  adapter.continue_short_input = true;
+  OfflineEncoderConfig config;
+  config.window.seconds = 4;
+  FeatureExtractorConfig feat;
+  OfflineStreamEncoder e(std::move(adapter), config, feat.frame_shift_ms);
+
+  auto stream = MakeStream(feat, 2.5, 1);
+  OfflineStream *s = stream.get();
+  e.Encode(&s, 1);
+  EXPECT_EQ(encoder.padded_lengths, std::vector<int64_t>{400});
+  int32_t item = 0;
+  auto out = s->TakeEncoderOutput(&item);
+  // Every frame of the fixed length is valid, not only the 2.5 s of audio.
+  EXPECT_EQ(out->Frames(item), (400 - kEdge) / kGrid);
+}
+
 // A batch of three items, (3, 4, 2), whose item i has i + 2 valid frames,
 // value 10 * item + frame, and nonzero padding.
 std::shared_ptr<const EncoderOutputBatch> ThreeItems(OrtAllocator *allocator) {

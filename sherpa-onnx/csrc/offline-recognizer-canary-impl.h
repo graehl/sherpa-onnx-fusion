@@ -476,6 +476,8 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
     adapter.subsampling_factor = meta.subsampling_factor;
     adapter.batch = model_->CanBatchEncoder();
     adapter.fixed_input_frames = model_->FixedEncoderFrames();
+    // The fixed-length graph is exported without the length mask.
+    adapter.continue_short_input = adapter.fixed_input_frames > 0;
     adapter.max_batch_size = model_->FixedEncoderBatch();
     adapter.encode = [model = model_.get()](Ort::Value features,
                                             Ort::Value lengths) {
