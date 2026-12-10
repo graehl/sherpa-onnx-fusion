@@ -26,7 +26,8 @@ using litert_internal::Locked;
 class FixedEncoderSignature {
  public:
   FixedEncoderSignature(LiteRtEnvironment env, LiteRtModel model,
-                        LiteRtCompiledModel compiled) {
+                        LiteRtCompiledModel compiled)
+      : compiled_(compiled) {
     LiteRtSignature sig{};
     SHERPA_ONNX_LITERT_OK(LiteRtGetModelSignature(model, 0, &sig));
 
@@ -38,17 +39,23 @@ class FixedEncoderSignature {
           "Fixed LiteRT encoder requires a 1-input, 1-output signature");
     }
 
-    const char *in_name = nullptr;
-    const char *out_name = nullptr;
-    SHERPA_ONNX_LITERT_OK(LiteRtGetSignatureInputName(sig, 0, &in_name));
-    SHERPA_ONNX_LITERT_OK(LiteRtGetSignatureOutputName(sig, 0, &out_name));
-    in_name_ = in_name;
-    out_name_ = out_name;
+    LiteRtTensor in_tensor{}, out_tensor{};
+    SHERPA_ONNX_LITERT_OK(LiteRtGetSignatureInputTensorByIndex(sig, 0, &in_tensor));
+    SHERPA_ONNX_LITERT_OK(LiteRtGetSignatureOutputTensorByIndex(sig, 0, &out_tensor));
+    SHERPA_ONNX_LITERT_OK(LiteRtGetCompiledModelInputBufferRequirements(
+        compiled_, 0, 0, &in_port_.requirements));
+    SHERPA_ONNX_LITERT_OK(LiteRtGetCompiledModelOutputBufferRequirements(
+        compiled_, 0, 0, &out_port_.requirements));
+    SHERPA_ONNX_LITERT_OK(LiteRtGetRankedTensorType(in_tensor, &in_port_.type));
+    SHERPA_ONNX_LITERT_OK(LiteRtGetRankedTensorType(out_tensor, &out_port_.type));
 
-    const char *in_names[] = {in_name_.c_str()};
-    const char *out_names[] = {out_name_.c_str()};
-    sig_ = std::make_unique<litert_internal::Signature>(env, model, compiled, 0,
-                                                        in_names, out_names);
+    for (auto *port : {&in_port_, &out_port_}) {
+      if (port->type.layout.has_strides) {
+        throw std::invalid_argument("Fixed LiteRT encoder requires contiguous tensors");
+      }
+      SHERPA_ONNX_LITERT_OK(LiteRtCreateManagedTensorBufferFromRequirements(
+          env, &port->type, port->requirements, &port->buffer));
+    }
 
     auto get_shape = [](const litert_internal::Port &p) {
       if (p.type.element_type != kLiteRtElementTypeFloat32) {
@@ -59,8 +66,8 @@ class FixedEncoderSignature {
       return std::vector<int32_t>(l.dimensions, l.dimensions + l.rank);
     };
 
-    auto in_shape = get_shape(sig_->In(0));
-    auto out_shape = get_shape(sig_->Out(0));
+    auto in_shape = get_shape(in_port_);
+    auto out_shape = get_shape(out_port_);
     if ((in_shape.size() != 2 && in_shape.size() != 3) ||
         out_shape.size() != 3 || in_shape[0] < 1 ||
         out_shape[0] != in_shape[0] || in_shape[1] < 1 || out_shape[1] < 1 ||
@@ -77,6 +84,14 @@ class FixedEncoderSignature {
     output_dim = out_shape[2];
   }
 
+  ~FixedEncoderSignature() {
+    if (in_port_.buffer) LiteRtDestroyTensorBuffer(in_port_.buffer);
+    if (out_port_.buffer) LiteRtDestroyTensorBuffer(out_port_.buffer);
+  }
+
+  FixedEncoderSignature(const FixedEncoderSignature &) = delete;
+  FixedEncoderSignature &operator=(const FixedEncoderSignature &) = delete;
+
   std::vector<Ort::Value> Run(Ort::Value input, const Ort::Value &lengths,
                               int32_t subsampling_factor,
                               OrtAllocator *allocator) {
@@ -91,20 +106,21 @@ class FixedEncoderSignature {
 
     std::lock_guard<std::mutex> lock(mutex);
     {
-      Locked in_buf(sig_->In(0).buffer, kLiteRtTensorBufferLockModeWrite);
+      Locked in_buf(in_port_.buffer, kLiteRtTensorBufferLockModeWrite);
       const size_t item_elems = static_cast<size_t>(input_length) * input_dim;
       auto *dst = in_buf.As<float>();
       std::copy_n(input.GetTensorData<float>(), n * item_elems, dst);
       std::fill(dst + n * item_elems, dst + batch * item_elems, 0.0f);
     }
 
-    sig_->Invoke();
+    SHERPA_ONNX_LITERT_OK(LiteRtRunCompiledModel(
+        compiled_, 0, 1, &in_port_.buffer, 1, &out_port_.buffer));
 
     std::array<int64_t, 3> out_shape{n, output_frames, output_dim};
     Ort::Value states =
         Ort::Value::CreateTensor<float>(allocator, out_shape.data(), 3);
     {
-      Locked out_buf(sig_->Out(0).buffer, kLiteRtTensorBufferLockModeRead);
+      Locked out_buf(out_port_.buffer, kLiteRtTensorBufferLockModeRead);
       const size_t item_elems = static_cast<size_t>(output_frames) * output_dim;
       std::copy_n(out_buf.As<float>(), n * item_elems,
                   states.GetTensorMutableData<float>());
@@ -138,9 +154,9 @@ class FixedEncoderSignature {
   std::mutex mutex;
 
  private:
-  std::string in_name_;
-  std::string out_name_;
-  std::unique_ptr<litert_internal::Signature> sig_;
+  LiteRtCompiledModel compiled_ = nullptr;
+  litert_internal::Port in_port_{};
+  litert_internal::Port out_port_{};
 };
 
 }  // namespace
