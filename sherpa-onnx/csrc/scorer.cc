@@ -56,6 +56,7 @@ void RegisterBuiltinScorerFactories() {
   static std::once_flag once;
   std::call_once(once, [] {
     RegisterScorerFactory("onnx-rnn", MakeOnnxRecurrentLmScorerFactory());
+    RegisterScorerFactory("onnx-kv", MakeOnnxKvCacheLmScorerFactory());
 #if SHERPA_ONNX_ENABLE_KENLM
     RegisterScorerFactory("kenlm", MakeKenLmScorerFactory());
 #endif

@@ -167,6 +167,7 @@ set(sources
   online-zipformer2-ctc-model-config.cc
   online-zipformer2-ctc-model.cc
   online-zipformer2-transducer-model.cc
+  onnx-kv-cache-lm-step.cc
   onnx-recurrent-lm-step.cc
   onnx-utils.cc
   option-json.cc
@@ -937,6 +938,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     pad-sequence-test.cc
     online-ctc-fst-decoder-config-test.cc
     online-stream-test.cc
+    onnx-kv-cache-lm-step-test.cc
     online-recognizer-result-test.cc
     online-recognizer-transducer-impl-test.cc
     recognizer-result-json-test.cc

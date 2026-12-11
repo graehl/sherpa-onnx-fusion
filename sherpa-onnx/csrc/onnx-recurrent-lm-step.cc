@@ -20,6 +20,7 @@
 #include "nlohmann/json.hpp"
 #include "onnxruntime_cxx_api.h"  // NOLINT
 #include "sherpa-onnx/csrc/file-utils.h"
+#include "sherpa-onnx/csrc/onnx-kv-cache-lm-step.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/recurrent-lm-scorer.h"
 #include "sherpa-onnx/csrc/session.h"
@@ -35,10 +36,11 @@ class OnnxRecurrentLmStep : public RecurrentLmStep {
       : env_(ORT_LOGGING_LEVEL_ERROR),
         session_options_(GetSessionOptionsImpl(
             common.num_threads, common.provider.provider, &common.provider)) {
+    const std::string who = "onnx-rnn scorer: ";
     auto model = ReadFile(common.model);
     if (model.empty()) {
-      throw std::runtime_error("onnx-rnn scorer: cannot read model '" +
-                               common.model + "'");
+      throw std::runtime_error(who + "cannot read model '" + common.model +
+                               "'");
     }
     session_ = std::make_unique<Ort::Session>(env_, model.data(), model.size(),
                                               session_options_);
@@ -46,19 +48,19 @@ class OnnxRecurrentLmStep : public RecurrentLmStep {
     GetOutputNames(session_.get(), &output_names_, &output_names_ptr_);
     if (input_names_.size() < 2 ||
         output_names_.size() != input_names_.size()) {
-      throw std::runtime_error(
-          "onnx-rnn scorer: expected inputs (units, states...) and outputs "
-          "(log probabilities, states...) in '" +
-          common.model + "'");
+      throw std::runtime_error(who +
+                               "expected inputs (units, states...) and outputs "
+                               "(log probabilities, states...) in '" +
+                               common.model + "'");
     }
     for (size_t k = 1; k != input_names_.size(); ++k) {
       auto shape = session_->GetInputTypeInfo(k)
                        .GetTensorTypeAndShapeInfo()
                        .GetShape();  // [layers, batch, hidden]
       if (shape.size() != 3 || shape[0] <= 0 || shape[2] <= 0) {
-        throw std::runtime_error(
-            "onnx-rnn scorer: state input '" + input_names_[k] +
-            "' is not [layers, batch, hidden] in '" + common.model + "'");
+        throw std::runtime_error(who + "state input '" + input_names_[k] +
+                                 "' is not [layers, batch, hidden] in '" +
+                                 common.model + "'");
       }
       shapes_.push_back(
           {static_cast<int32_t>(shape[0]), static_cast<int32_t>(shape[2])});
@@ -67,9 +69,8 @@ class OnnxRecurrentLmStep : public RecurrentLmStep {
                      .GetTensorTypeAndShapeInfo()
                      .GetShape();  // [batch, vocab]
     if (shape.size() != 2 || shape[1] <= 0) {
-      throw std::runtime_error(
-          "onnx-rnn scorer: first output is not [batch, vocab] in '" +
-          common.model + "'");
+      throw std::runtime_error(who + "first output is not [batch, vocab] in '" +
+                               common.model + "'");
     }
     vocab_size_ = static_cast<int32_t>(shape[1]);
 
@@ -464,9 +465,13 @@ struct Extra {
   int32_t id_offset = 0;
   int32_t max_batch = RecurrentLmVocabulary::kDefaultMaxBatch;
   size_t max_batch_bytes = RecurrentLmVocabulary::kDefaultMaxBatchBytes;
+  int32_t typical_length = 64;  // onnx-kv only
 };
 
-Extra ParseExtra(const std::string &text, bool token_units) {
+// `who` begins every error message; `kv` is the onnx-kv type, which
+// alone has "typical-length".
+Extra ParseExtra(const std::string &who, bool kv, const std::string &text,
+                 bool token_units) {
   Extra extra;
   if (token_units) {
     extra.boundary_id = 1;
@@ -476,11 +481,10 @@ Extra ParseExtra(const std::string &text, bool token_units) {
   try {
     options = nlohmann::json::parse(text);
   } catch (const std::exception &e) {
-    throw std::runtime_error(std::string("onnx-rnn scorer: bad extra: ") +
-                             e.what());
+    throw std::runtime_error(std::string(who + "bad extra: ") + e.what());
   }
   if (!options.is_object()) {
-    throw std::runtime_error("onnx-rnn scorer: extra must be a JSON object");
+    throw std::runtime_error(who + "extra must be a JSON object");
   }
   for (const auto &option : options.items()) {
     const std::string &key = option.key();
@@ -501,42 +505,43 @@ Extra ParseExtra(const std::string &text, bool token_units) {
     } else if (key == "floor" && value.is_number()) {
       extra.score_floor = value.get<float>();
       if (!std::isfinite(extra.score_floor) || extra.score_floor > 0) {
-        throw std::runtime_error(
-            "onnx-rnn scorer: floor must be finite and nonpositive");
+        throw std::runtime_error(who + "floor must be finite and nonpositive");
       }
     } else if (key == "max-batch" && value.is_number_integer()) {
       extra.max_batch = value.get<int32_t>();
       if (extra.max_batch < 0) {
-        throw std::runtime_error(
-            "onnx-rnn scorer: max-batch must be 0 (no limit) or more");
+        throw std::runtime_error(who +
+                                 "max-batch must be 0 (no limit) or more");
       }
     } else if (key == "max-batch-mb" && value.is_number()) {
       const double mb = value.get<double>();
       // 2^44 MiB is 2^64 bytes, past size_t.
       if (!std::isfinite(mb) || mb < 0 || mb >= std::ldexp(1.0, 44)) {
-        throw std::runtime_error(
-            "onnx-rnn scorer: max-batch-mb must be 0 (no limit) or more");
+        throw std::runtime_error(who +
+                                 "max-batch-mb must be 0 (no limit) or more");
       }
       extra.max_batch_bytes = static_cast<size_t>(mb * (1 << 20));
+    } else if (kv && key == "typical-length" && value.is_number_integer()) {
+      extra.typical_length = value.get<int32_t>();
+      if (extra.typical_length < 1) {
+        throw std::runtime_error(who + "typical-length must be 1 or more");
+      }
     } else {
-      throw std::runtime_error("onnx-rnn scorer: unknown or invalid option '" +
-                               key + "'");
+      throw std::runtime_error(who + "unknown or invalid option '" + key + "'");
     }
   }
   if (extra.vocab.empty() && !token_units) {
-    throw std::runtime_error(
-        "onnx-rnn scorer: extra needs \"vocab\", the unit list file");
+    throw std::runtime_error(who + "extra needs \"vocab\", the unit list file");
   }
   return extra;
 }
 
-RecurrentLmVocabulary ReadVocabulary(const Extra &extra,
+RecurrentLmVocabulary ReadVocabulary(const std::string &who, const Extra &extra,
                                      const std::string &space,
                                      int32_t vocab_size) {
   std::ifstream is(extra.vocab);
   if (!is) {
-    throw std::runtime_error("onnx-rnn scorer: cannot read vocab '" +
-                             extra.vocab + "'");
+    throw std::runtime_error(who + "cannot read vocab '" + extra.vocab + "'");
   }
   RecurrentLmVocabulary vocabulary;
   vocabulary.boundary_id = extra.boundary_id;
@@ -561,20 +566,31 @@ RecurrentLmVocabulary ReadVocabulary(const Extra &extra,
       extra.boundary_id >= vocab_size || extra.unknown_id < 0 ||
       extra.unknown_id >= vocab_size) {
     throw std::runtime_error(
-        "onnx-rnn scorer: vocab '" + extra.vocab + "' has " +
-        std::to_string(id) + " units but the model scores " +
-        std::to_string(vocab_size) + ", or a special ID is out of range");
+        who + "vocab '" + extra.vocab + "' has " + std::to_string(id) +
+        " units but the model scores " + std::to_string(vocab_size) +
+        ", or a special ID is out of range");
   }
   return vocabulary;
 }
 
+// Scorer types onnx-rnn and, with `kv`, onnx-kv: the same vocabulary and
+// options over a step whose state is constant-size or grows.
 class OnnxRecurrentLmScorerFactory : public ScorerFactory {
  public:
+  explicit OnnxRecurrentLmScorerFactory(bool kv) : kv_(kv) {}
+
   std::unique_ptr<Scorer> Create(const CommonScorerOptions &common,
                                  const std::string &extra_text) const override {
+    const std::string type = kv_ ? "onnx-kv scorer" : "onnx-rnn scorer";
+    const std::string who = type + ": ";
     bool token_units = common.unit == "token";
-    Extra extra = ParseExtra(extra_text, token_units);
-    auto step = std::make_unique<OnnxRecurrentLmStep>(common);
+    Extra extra = ParseExtra(who, kv_, extra_text, token_units);
+    std::unique_ptr<RecurrentLmStep> step;
+    if (kv_) {
+      step = MakeOnnxKvCacheLmStep(common, extra.typical_length);
+    } else {
+      step = std::make_unique<OnnxRecurrentLmStep>(common);
+    }
     RecurrentLmVocabulary vocabulary;
     if (token_units) {
       vocabulary.token_units = true;
@@ -583,25 +599,31 @@ class OnnxRecurrentLmScorerFactory : public ScorerFactory {
       vocabulary.unknown_id = extra.unknown_id;
       if (extra.boundary_id < 0 || extra.boundary_id >= step->VocabSize() ||
           extra.unknown_id < 0 || extra.unknown_id >= step->VocabSize()) {
-        throw std::runtime_error(
-            "onnx-rnn scorer: a special ID is out of range");
+        throw std::runtime_error(who + "a special ID is out of range");
       }
     } else {
-      vocabulary = ReadVocabulary(extra, common.space, step->VocabSize());
+      vocabulary = ReadVocabulary(who, extra, common.space, step->VocabSize());
     }
     vocabulary.score_end = extra.score_end;
     vocabulary.score_floor = extra.score_floor;
     vocabulary.max_batch = extra.max_batch;
     vocabulary.max_batch_bytes = extra.max_batch_bytes;
-    if (common.stats) vocabulary.stats_name = "onnx-rnn scorer " + common.model;
+    if (common.stats) vocabulary.stats_name = type + " " + common.model;
     return MakeRecurrentLmScorer(std::move(step), std::move(vocabulary));
   }
+
+ private:
+  bool kv_;
 };
 
 }  // namespace
 
 std::unique_ptr<ScorerFactory> MakeOnnxRecurrentLmScorerFactory() {
-  return std::make_unique<OnnxRecurrentLmScorerFactory>();
+  return std::make_unique<OnnxRecurrentLmScorerFactory>(false);
+}
+
+std::unique_ptr<ScorerFactory> MakeOnnxKvCacheLmScorerFactory() {
+  return std::make_unique<OnnxRecurrentLmScorerFactory>(true);
 }
 
 }  // namespace sherpa_onnx

@@ -138,6 +138,15 @@ int32_t RecurrentLmLiveNodes();
 //     tighter limit decides; a step always takes at least one node.
 std::unique_ptr<ScorerFactory> MakeOnnxRecurrentLmScorerFactory();
 
+// Scorer type "onnx-kv": the same scorer, vocabulary and options over an
+// ONNX model whose state grows by one position per unit, a causal
+// transformer LM with cached keys and values (onnx-kv-cache-lm-step.h has
+// the model contract). A prefix's cache is shared by its continuations and
+// freed with its node, as a recurrent state is. One more option:
+//   "typical-length": the prefix length "max-batch-mb" assumes for an
+//     item's size, which grows with the prefix (default 64).
+std::unique_ptr<ScorerFactory> MakeOnnxKvCacheLmScorerFactory();
+
 }  // namespace sherpa_onnx
 
 #endif  // SHERPA_ONNX_CSRC_RECURRENT_LM_SCORER_H_
