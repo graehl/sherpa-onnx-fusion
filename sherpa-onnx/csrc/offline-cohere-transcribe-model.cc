@@ -112,7 +112,7 @@ class OfflineCohereTranscribeModel::Impl {
     auto decoder_out =
         RunDecoder(std::move(tokens), std::move(n_layer_self_k_cache),
                    std::move(n_layer_self_v_cache), std::move(n_layer_cross_k),
-                   std::move(n_layer_cross_v), std::move(offset));
+                   std::move(n_layer_cross_v), std::move(offset), false);
     return std::tuple<Ort::Value, Ort::Value, Ort::Value>{
         std::move(decoder_out[0]), std::move(decoder_out[1]),
         std::move(decoder_out[2])};
@@ -124,11 +124,15 @@ class OfflineCohereTranscribeModel::Impl {
   }
 
   // The caches of a batch are gathered on the host, so a decoder whose
-  // caches stay on the GPU is run one hypothesis at a time.
+  // caches stay on the GPU is run one hypothesis at a time. So is a graph
+  // that does not declare itself batch-invariant: a dynamically quantized
+  // one takes each activation's range over the whole batch, so a
+  // hypothesis's logits would depend on the others in its run.
   bool DecoderBatches() const {
-    return !use_cuda_iobinding_ && decoder_sess_->GetInputTypeInfo(0)
-                                           .GetTensorTypeAndShapeInfo()
-                                           .GetShape()[0] < 0;
+    return decoder_batch_invariant_ && !use_cuda_iobinding_ &&
+           decoder_sess_->GetInputTypeInfo(0)
+                   .GetTensorTypeAndShapeInfo()
+                   .GetShape()[0] < 0;
   }
 
   std::vector<Ort::Value> RunDecoder(Ort::Value tokens,
@@ -136,7 +140,11 @@ class OfflineCohereTranscribeModel::Impl {
                                      Ort::Value n_layer_self_v_cache,
                                      Ort::Value n_layer_cross_k,
                                      Ort::Value n_layer_cross_v,
-                                     Ort::Value offset) {
+                                     Ort::Value offset, bool internal_lm) {
+    // Outputs after the third are fetched only on request.
+    const size_t num_outputs =
+        internal_lm ? decoder_output_names_ptr_.size()
+                    : std::min<size_t>(3, decoder_output_names_ptr_.size());
     std::array<Ort::Value, 6> decoder_input = {std::move(tokens),
                                                std::move(n_layer_self_k_cache),
                                                std::move(n_layer_self_v_cache),
@@ -157,7 +165,7 @@ class OfflineCohereTranscribeModel::Impl {
       binding.BindOutput(decoder_output_names_ptr_[0], cpu_mem_info_);
       binding.BindOutput(decoder_output_names_ptr_[1], *cuda_mem_info_);
       binding.BindOutput(decoder_output_names_ptr_[2], *cuda_mem_info_);
-      for (size_t i = 3; i < decoder_output_names_ptr_.size(); ++i) {
+      for (size_t i = 3; i < num_outputs; ++i) {
         binding.BindOutput(decoder_output_names_ptr_[i], cpu_mem_info_);
       }
 
@@ -168,8 +176,7 @@ class OfflineCohereTranscribeModel::Impl {
     } else {
       decoder_out = decoder_sess_->Run(
           {}, decoder_input_names_ptr_.data(), decoder_input.data(),
-          decoder_input.size(), decoder_output_names_ptr_.data(),
-          decoder_output_names_ptr_.size());
+          decoder_input.size(), decoder_output_names_ptr_.data(), num_outputs);
     }
 
     return decoder_out;
@@ -268,6 +275,15 @@ class OfflineCohereTranscribeModel::Impl {
                       .GetTensorTypeAndShapeInfo()
                       .GetShape()
                       .back();
+
+    {
+      Ort::ModelMetadata meta_data = decoder_sess_->GetModelMetadata();
+      Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
+      std::string quantization;
+      SHERPA_ONNX_READ_META_DATA_STR_ALLOW_EMPTY(quantization, "quantization");
+      decoder_batch_invariant_ =
+          quantization == "none" || quantization == "static";
+    }
 
     // v2 uses GQA, so the self KV cache holds num_kv_heads (4) rather than
     // num_heads (8) in dim 2 and head_dim (128) cannot be derived from
@@ -368,6 +384,8 @@ class OfflineCohereTranscribeModel::Impl {
   int32_t head_dim_ = 0;
   int32_t vocab_size_ = 0;
   bool is_v2_ = false;
+  // The decoder graph's "quantization" metadata is "none" or "static".
+  bool decoder_batch_invariant_ = false;
 
   Ort::Value n_layer_self_k_cache_{nullptr};
   Ort::Value n_layer_self_v_cache_{nullptr};
@@ -405,11 +423,11 @@ OfflineCohereTranscribeModel::ForwardDecoder(Ort::Value tokens,
 std::vector<Ort::Value> OfflineCohereTranscribeModel::RunDecoder(
     Ort::Value tokens, Ort::Value n_layer_self_k_cache,
     Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
-    Ort::Value n_layer_cross_v, Ort::Value offset) const {
-  return impl_->RunDecoder(std::move(tokens), std::move(n_layer_self_k_cache),
-                           std::move(n_layer_self_v_cache),
-                           std::move(n_layer_cross_k),
-                           std::move(n_layer_cross_v), std::move(offset));
+    Ort::Value n_layer_cross_v, Ort::Value offset, bool internal_lm) const {
+  return impl_->RunDecoder(
+      std::move(tokens), std::move(n_layer_self_k_cache),
+      std::move(n_layer_self_v_cache), std::move(n_layer_cross_k),
+      std::move(n_layer_cross_v), std::move(offset), internal_lm);
 }
 
 bool OfflineCohereTranscribeModel::HasInternalLm() const {

@@ -82,7 +82,9 @@ struct FusionConfig {
   // Autoregressive beam search: each step's next-token score is
   // log P_AED - internal_lm_weight * log P_ILM, the internal-LM estimate
   // coming from the decoder's own run. Nonzero needs a decoder graph with an
-  // internal_lm_logits output.
+  // internal_lm_logits output. The weight applies whether or not a scorer is
+  // configured: the term is tuned with a fused LM, so decoding without one
+  // is meant to run at 0, where the output is not requested.
   float internal_lm_weight = 0.0f;
   // Optional JSON object (or `@path.json`) configuring SpeechTokenBoundsConfig
   // for estimating live speech duration (excising >0.5s silence/noise) and

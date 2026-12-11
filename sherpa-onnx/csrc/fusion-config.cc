@@ -110,7 +110,8 @@ void FusionConfig::Register(ParseOptions *po) {
                "internal-LM log probability is subtracted from each token's "
                "score, for use with a fused LM on speech unlike the "
                "recognizer's training data. Needs a decoder model with an "
-               "internal_lm_logits output; 0 disables.");
+               "internal_lm_logits output. 0 disables, and the output is "
+               "then not requested; decode without an LM at 0.");
   po->Register("speech-token-bounds", &speech_token_bounds,
                "Optional JSON object (or @path.json) specifying safe "
                "[min_tokens, max_tokens] from estimated live speech duration "

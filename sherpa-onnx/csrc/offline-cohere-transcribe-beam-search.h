@@ -36,6 +36,9 @@ class OfflineCohereTranscribeBeamSearch
  private:
   OfflineCohereTranscribeModel *model_;
   AutoregressiveBeamSearch search_;
+  // Request the decoder's internal-LM logits: only at a nonzero
+  // --internal-lm-weight.
+  bool internal_lm_;
 };
 
 }  // namespace sherpa_onnx

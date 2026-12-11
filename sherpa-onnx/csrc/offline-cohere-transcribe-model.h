@@ -73,8 +73,10 @@ class OfflineCohereTranscribeModel {
       Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
       Ort::Value n_layer_cross_v, Ort::Value offset) const;
 
-  /** ForwardDecoder returning every output of the decoder graph: the three
-   *  above, then internal_lm_logits, shaped like logits, when HasInternalLm().
+  /** ForwardDecoder returning the decoder graph's outputs as a vector: the
+   *  three above and, when internal_lm is true and HasInternalLm(), then
+   *  internal_lm_logits, shaped like logits. With internal_lm false that
+   *  output is not requested.
    *
    *  When DecoderBatches(), tokens may be (N, 1) and the self caches have N
    *  in their batch dimension, for N hypotheses of one utterance at the same
@@ -85,14 +87,19 @@ class OfflineCohereTranscribeModel {
                                      Ort::Value n_layer_self_v_cache,
                                      Ort::Value n_layer_cross_k,
                                      Ort::Value n_layer_cross_v,
-                                     Ort::Value offset) const;
+                                     Ort::Value offset, bool internal_lm) const;
 
   /** Whether the decoder graph has an internal_lm_logits output: an estimate
    *  of the decoder's own language model, for --internal-lm-weight.
    */
   bool HasInternalLm() const;
 
-  /** Whether the decoder graph takes several hypotheses in one run. */
+  /** Whether to run several hypotheses of an utterance in one decoder run:
+   *  the graph's tokens input has a dynamic batch axis, and its "quantization"
+   *  metadata is "none" or "static". A dynamically quantized graph, or one
+   *  without that metadata, is run one hypothesis at a time, because dynamic
+   *  quantization takes each activation's range over the whole batch.
+   */
   bool DecoderBatches() const;
 
   /** Return the initial self kv cache in a pair

@@ -29,8 +29,10 @@ everything is kept in the
 | Shared prefix trie with scorer waves | `scored-prefix-trie.h` | § Model and state representation |
 | CTC prefix search, sum and max | `ctc-prefix-search.h` | § Search semantics |
 | Transducer, RNN-T, TDT prefix search | `transducer-prefix-search.h` | § Search semantics |
+| Autoregressive (encoder-decoder) beam search | `autoregressive-beam-search.h`; adapters `offline-{cohere-transcribe,whisper,canary}-beam-search.h` | § Autoregressive decoders |
 | `kenlm` scorer | `kenlm-scorer.h` | needs `-DSHERPA_ONNX_ENABLE_KENLM=ON` (KenLM is LGPL) |
 | `onnx-rnn` scorer (LSTM or GRU) | `recurrent-lm-scorer.h`, `onnx-recurrent-lm-step.cc` | character or recognizer-token units |
+| `onnx-kv` scorer (transformer LM with a key-value cache) | `onnx-kv-cache-lm-step.h`, over `recurrent-lm-scorer.h` | § Scorer types |
 | Options and JSON | `fusion-config.h`, `option-collection.h`, `option-json.h` | § Options; [option collections](json-option-collections.md) |
 | Offline CTC recognizer | `offline-ctc-prefix-beam-search-decoder.h` | batch shares scorer calls |
 | w2v-BERT CTC model type | `offline-w2v-bert-ctc-model.h` (`--w2v-bert-ctc`) | upstream's (k2-fsa#4263): rows of two frames joined by the recognizer, `input_lengths` masking padding, log-softmax in the graph from export version 2; the fork also runs older exports (no version: it log-softmaxes; `input_features` alone: one utterance at a time unless `batching_supported` metadata says so, [bulk decoding](bulk-decoding.md)) |
@@ -799,6 +801,74 @@ its result by score divided by length, with its leading context counted
 (`--length-normalize` alone). The default is the more exact sum; the
 option exists for equivalence.
 
+### Autoregressive decoders
+
+`AutoregressiveBeamSearch` drives an encoder-decoder recognizer through
+`AutoregressiveStepper`. A hypothesis holds the decoder cache from before
+its last token and is advanced only if it survives to the next step; a
+pruned hypothesis releases its cache. Each step the search makes one
+`StepBatch` call with every live hypothesis and expands the results in beam
+order. An adapter whose decoder graph takes one hypothesis implements
+`Initial` and `Step`, which the default `StepBatch` calls per item; an
+adapter whose graph batches overrides it.
+
+A step's result may carry internal-LM logits beside the next-token logits:
+an estimate of the decoder's own language model, from the same decoder
+run. With `--internal-lm-weight` \(w\) the search uses
+\(\log P_{\text{AED}} - w \log P_{\text{ILM}}\), both normalized over the
+same token range, wherever it used \(\log P_{\text{AED}}\): to choose token
+candidates, in the hypothesis score, and for the end of the utterance. A
+nonzero weight with a model that returns no such logits is an error.
+
+The weight means what it says whether or not a scorer is configured: the
+search does not drop it when there is no language model. Decoding without a
+language model is meant to run at weight 0, the default, and a runner
+script passes 0 in its no-LM mode. At weight 0 an adapter does not ask the
+decoder graph for the internal-LM output. That saves the copy of the
+output and no more: ONNX Runtime runs every node of a graph whatever is
+fetched (profiled on 1.29), so a graph with the output still pays its
+second output projection. Use the decoder without that output when no
+language model is fused.
+
+The Cohere Transcribe adapter reads both properties from the decoder graph
+(`scripts/cohere-transcribe/export-onnx.py` writes such graphs). A fourth
+output named `internal_lm_logits`, shaped like `logits`, is the internal-LM
+estimate. One that needs no second decoder pass is a small head on the
+first layer's state after self-attention and before cross-attention, which
+depends on the token prefix only, followed by the decoder's own final norm
+and output projection. The export writes it as a second decoder file, to
+use with a fused language model; the plain decoder has three outputs and
+loads in a recognizer that knows nothing of the fourth.
+
+The adapter advances the hypotheses of one utterance in one decoder run
+when `tokens` has a dynamic batch axis and the graph's `quantization`
+metadata is `none` or `static`: the self-attention caches carry the batch,
+and the cross-attention keys and values stay at batch 1. A hypothesis's
+cache is then a row of the run that produced it, alive while any hypothesis
+refers to a row of that run; a step's input copies only the filled
+positions of each parent's row. A float graph gives the transcripts of one
+run per hypothesis. A dynamically quantized graph (`quantization` of
+`dynamic`, or no such metadata) is run one hypothesis at a time whatever
+its batch axis: it takes each activation's range over the whole batch, so a
+hypothesis's logits would depend on the others in its run (a private check
+this repository cannot reproduce: batched, a float graph agreed on every
+recording and an int8 graph differed on a few when a scorer was fused), and
+a recognizer serving one microphone has little use for the batch.
+
+Not built:
+
+- A gather on the device. With the CUDA I/O binding the caches stay on the
+  device and the adapter runs one hypothesis at a time
+  (`onnx-recurrent-lm-step.cc` has a device gather for recurrent states).
+- A batch over utterances, which needs a search resumable per step
+  ([encoder-inclusive scheduling](../gaps/sketches/encoder-decoder-inflight-scheduling.md)).
+- A decoder graph that takes and returns only the filled part of its cache;
+  the fixed-length layout copies the whole cache every step.
+- Batching or internal-LM outputs in the Whisper and Canary adapters and
+  exports.
+- A measurement of choosing token candidates by the uncorrected score at
+  large internal-LM weights.
+
 ### Max-alignment mode
 
 Built for CTC (`--ctc-alignment=max`, `CtcPrefixSearchOptions::alignment`):
@@ -971,6 +1041,24 @@ model, or anything with the same contract. The interface is
   weight. It does not change recurrent state or renormalize probabilities;
   omitting it preserves raw scores. With a negative scorer weight, it also
   bounds the reward from subtracting a very low log probability.
+- **`onnx-kv`** (`onnx-kv-cache-lm-step.h`): the same scorer, units and
+  `extra` options over a model whose state grows by one position per unit,
+  a causal transformer LM with cached keys and values. The first input is
+  the previous unit IDs, `[batch, 1]`; every further input is a state
+  tensor `[layers, batch, time, ...]` with a dynamic `time` and fixed sizes
+  after it; the outputs are next-unit log probabilities then each state
+  with `time + 1`. The state before any unit has `time` 0, so the graph
+  takes a unit's position from its states' shape. Extending a prefix costs
+  one position, its cache is shared by its continuations, and the cache is
+  freed with the prefix's node, exactly as a recurrent state is: the node
+  machinery is `onnx-rnn`'s. One model run needs states of one `time`, so a
+  step makes one run per distinct prefix length among the nodes it
+  computes: one for an autoregressive search, possibly several for CTC or
+  a transducer. `"typical-length"` (default 64) is the prefix length
+  `max-batch-mb` assumes for a node's size, which grows with the prefix.
+  States are gathered on the host whatever the provider; a device gather,
+  a graph that takes prefixes of several lengths under a mask, and a byte
+  limit that follows the actual lengths are not built.
 
 ### Sketched, not built
 
@@ -1372,6 +1460,7 @@ offline NeMo transducer models. The options are fields of `FusionConfig`
 | `--scorer.N.<option>`, `--scorer.<option>` | | Scorers: `type`, `model`, `unit`, `space`, `weight`, `num-threads`, provider options, `extra` |
 | `--fusion-config` | | JSON file of any of these options |
 | `--length-bonus`, `--length-bonus-unit` | 0, `token` | Added to a prefix's score per token or per word |
+| `--internal-lm-weight` | 0 | Autoregressive decoders whose graph returns internal-LM logits: the weight of that log probability subtracted from the decoder's, with or without a scorer; 0 does not request the output, and is what decoding without an LM uses (§ Autoregressive decoders) |
 | `--ctc-alignment` | `sum` | CTC only: `sum` or `max` (§ Search semantics) |
 | `--ctc-prior`, `--ctc-prior-weight` | none, 1 | CTC only: a label-prior correction (below) |
 | `--scorer-text-case` | `keep` | `lower` gives character scorers lowercase text; the output keeps its case |
