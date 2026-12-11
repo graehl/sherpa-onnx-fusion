@@ -21,9 +21,9 @@ decoder:
 | CTC: zipformer, NeMo, WeNet, w2v-BERT, Dolphin, MedASR, FireRed CTC, TeleSpeech, TDNN | overlapping windows, scores blended, one search | `center`, `cut`; `blend=log\|prob` | |
 | omnilingual CTC | the same, windows scheduled in samples | `center`, `cut` | waveform input; window starts are multiples of the front end's 320-sample stride |
 | zipformer transducer, NeMo RNN-T and TDT | overlapping windows, encoder states blended, one search | `center`, `cut` | |
-| ONNX Whisper | overlapping windows, cross-attention keys and values joined, one search | `center`, `cut` | needs the `position_offset` encoder; loses text on recordings of several windows, see [Whisper](#whisper) |
+| ONNX Whisper | pieces, one search per piece | `cut` only | any encoder export with a variable-length decoder; see [Whisper](#whisper) |
 | Canary | pieces cut at quiet audio, one search per piece | `cut` only | see [pieces](#pieces-for-attention-decoders) |
-| Cohere Transcribe | pieces, one search per piece | `cut` only | host only: an error with `--provider=cuda` |
+| Cohere Transcribe | pieces, one search per piece | `cut` only | CPU and `--provider=cuda` |
 | omnilingual LLM | pieces, one search per piece | `cut` only | waveform input |
 | Moonshine (both generations) | pieces, one search per piece | `cut` only | waveform input; upstream's greedy search |
 | LiteRT `.tflite` w2v-BERT CTC | windows itself with the same scheduler and blend | `center`, `cut` | see [LiteRT](#litert-models) |
@@ -52,47 +52,57 @@ only, like the fork's other options.
 
 ## Whisper
 
-With `--encoder.window.seconds=12 --encoder.window.overlap=3`, ONNX
-Whisper encodes overlapping windows and joins the keys and values of
-each decoder layer on the 20 ms encoder grid. One autoregressive search
-reads the joined memory. The offline parallel driver can encode ahead,
-batch equal-length windows and hand the results to its search threads.
-Whisper has no encoder padding mask, so windows of different padded
-lengths run separately. Short recordings use their actual length plus
-the configured EOT tail, up to the window length.
+With `--encoder.window.seconds=20 --encoder.window.weight=cut`, a
+recording longer than the window is cut into
+[pieces](#pieces-for-attention-decoders). Each piece is encoded from
+position zero, followed by its own silent tail
+(`--whisper-tail-paddings`, 3 s for a multilingual model, less when the
+piece nearly fills the encoder's context), and searched on its own. The
+pieces' text, tokens, token timestamps and timestamp segments are joined
+with each piece's times moved to where it starts in the recording. With
+language detection, the first piece's language is used for the rest.
+Segment timestamp tokens cover 30 s of one search, so with pieces they
+cover the whole recording.
 
-The window must fit the encoder's trained position table.
-`scripts/whisper/export-onnx.py --model turbo --checkpoint MODEL.pt --global-positions`
-reads the mel count and audio context from an OpenAI-format checkpoint.
-For an existing sherpa ONNX encoder with a sliced position table, run
-`python scripts/whisper/add_global_positions.py encoder.onnx encoder-global.onnx`
-and pass the new encoder to the recognizer. This also works on int8 exports.
-A fixed-shape
-ONNX encoder can be paired with a decoder whose cross-attention time
-dimension is dynamic. Fixed QNN and Ascend model pairs can be exported
-for shorter clips with their exporter's `--encoder-frames=1200`; the
-decoder in those pairs expects the compiled cross-attention length.
-The [LiteRT Whisper encoder](litert-backend.md#whisper) uses fixed
-mel and batch dimensions and takes the absolute position rows as input.
-It supplies the same cross-attention K/V to the ONNX decoder.
+A recording no longer than the window is encoded as before: its actual
+length plus the tail, up to the window length. The offline parallel
+driver can encode ahead and hand the results to its search threads.
+Whisper has no encoder padding mask, so inputs of different padded
+lengths run separately.
 
-Each window uses its absolute start on the 20 ms grid before encoder
-self-attention. It reads checkpoint position rows in range and extends
-the Whisper sinusoid beyond that table. Each encoder call still sees
-only its own audio window. The decoder retains its text context limit,
-and segment timestamp tokens cover only the first 30 seconds.
+The stock encoder export works; the `position_offset` input that
+`scripts/whisper/export-onnx.py --global-positions` and
+`scripts/whisper/add_global_positions.py` add is accepted and given
+zero. The window must fit the encoder's position table (30 s), and the
+decoder's cross-attention time dimension must be dynamic. Fixed QNN and
+Ascend model pairs, whose decoder expects the compiled cross-attention
+length, are not windowed. The
+[LiteRT Whisper encoder](litert-backend.md#whisper) has fixed mel and
+batch dimensions and supplies the same cross-attention keys and values
+to the ONNX decoder; pieces on it have not been run.
+
+Until 2026-12-11 Whisper encoded overlapping windows at their absolute
+positions, joined each decoder layer's keys and values and ran one
+search. That search did not get through a recording of several windows.
+On a 74 s English recording of ten utterances it returned 8 to 32 of 161
+words at 10 and 20 s windows, `cut` or `center`, stopping after the
+first utterance or repeating one, and an earlier Korean check skipped
+speech the same way. Pieces return 161 words with 2 edits on that
+recording (§ Evidence). Absolute encoder positions are not enough for
+this decoder to follow a join.
 
 ## Pieces for attention decoders
 
-Canary, Cohere Transcribe, Moonshine and the omnilingual LLM model
-cannot use joined windows. Their decoders find their place in the audio
+Canary, Cohere Transcribe, Whisper, Moonshine and the omnilingual LLM
+model cannot use joined windows. Their decoders find their place in the audio
 from what the encoder leaves in its states, and that is relative to the
 start and end of the encoder call. Measured on 47 to 86 s recordings
 (2026-12-11, § Evidence): one search over joined windows reads the first
 window and then skips to the end of the recording, dropping everything
 between; and a search over the part of one window that a cut join keeps
-does not find its end and repeats text. Whisper escapes this only
-because its encoder takes each window's absolute position.
+does not find its end and repeats text. Whisper fails the same way even
+when its encoder is given each window's absolute position
+([Whisper](#whisper)).
 
 So for these families `--encoder.window.seconds` gives pieces:
 
@@ -102,13 +112,28 @@ So for these families `--encoder.window.seconds` gives pieces:
   filterbank energy, or sample energy for a waveform model), on the
   model's output grid. With no quieter stretch the cut is the middle of
   the overlap. A piece is never longer than `seconds`; `overlap` is the
-  least width of the stretch in which each cut is looked for.
+  least width of the stretch in which each cut is looked for. Set it
+  wide: `--encoder.window.overlap=8` with 20 s windows brought pieces to
+  within half a point of separately decoded clips, where the default 3
+  lost 1 to 7 points (§ Evidence).
 - Each piece is encoded as an utterance of its own: normalized as one
   (`normalize=utterance` still normalizes over the recording first), and
   for a fixed-length encoder continued with the recording's quiet frames
   like a short utterance. No audio is encoded twice.
 - The decoder searches each piece separately, with its fusion scorers,
   and the pieces' tokens are concatenated before the text is made.
+
+A piece with no signal is not searched, for the families that test a
+clip for signal before searching it (Canary, Cohere Transcribe): the
+test is applied to the piece's own features, and a silent piece adds no
+text. With `--speech-token-bounds`, each piece gets the share of the
+recording's token bounds that its length is of the recording, taking the
+speech to be spread evenly.
+
+With `--provider=cuda`, Cohere Transcribe's keys and values come back to
+the host to be cut and kept, and each piece's go to the device once when
+it is searched; with no `--encoder.*` option they stay on the device as
+before.
 
 `--encoder.window.weight` must be `cut`: the default `center` is an
 error when the model loads, because nothing is blended. The
@@ -118,24 +143,9 @@ do not apply.
 What it costs: a piece's first and last words have no acoustic context
 across the cut, a cut in a recording with no pause in the overlap splits
 a word, and an external language model starts each piece from its start
-state. A piece that is silent in a recording that is not silent is still
-searched. Cutting at silences supplied by the caller or found by a
+state. Cutting at silences supplied by the caller or found by a
 detector, and carrying language-model state across a cut, are sketched in
 [silence-split recognition](../gaps/sketches/silence-split-recognition.md).
-
-**Known defect (2026-12-11).** With the int8 Turbo export and its
-`position_offset` encoder, the one search over joined windows did not
-get through a recording of several windows: on a 74 s English recording
-of ten utterances it returned 8 to 32 of 161 words at 10 and 20 s
-windows, `cut` or `center` (stopping after the first utterance, or
-repeating one), and on a 51 s Russian recording of one sentence six
-times it returned the sentence once. A clip shorter than the window is
-unaffected. The earlier Korean Turbo check skipped speech the same way.
-Absolute positions on the encoder input are therefore not enough for
-this decoder, and Whisper probably needs
-[pieces](#pieces-for-attention-decoders) like the other attention
-decoders; that change is not made, because it replaces this section's
-design.
 
 ## What it is for
 
@@ -330,9 +340,13 @@ sum.
 
 A family whose decoder needs pieces sets `search_per_window`. The
 stream's `EncoderOutputBatch` then holds the pieces' outputs one after
-another and `Pieces(item)` gives their frame ranges; the recognizer
+another and `Pieces(item)` gives each one's output frames and the
+input frames (or samples) of the recording it came from; the recognizer
 loops over them, searching each and concatenating tokens. An output
-that was not cut is one piece, so the loop is the only path.
+that was not cut is one piece, so the loop is the only path. A model
+that wants silence after its audio (Whisper) gives the adapter
+`piece_tail`, since `input_extent` applies to a recording that is not
+cut. `ScaleSpeechTokenBounds` gives a piece its share of token bounds.
 
 An encoder that emits each decoder layer's cross-attention keys and
 values (Whisper, Cohere Transcribe) keeps them on the stream as rows
@@ -391,6 +405,44 @@ shared facility and the one after gave byte-identical results by
 default and with `--litert-window=10:3:1`, and
 `--encoder.window.seconds=10` gave the same bytes as that alias.
 
+### Pieces on joined test clips (2026-12-11)
+
+For each of three families that take pieces, 24 recordings of 62 to
+109 s, each made of eight consecutive, different clips of the FLEURS
+test split joined end to end with nothing between them (192 clips, 31
+to 35 minutes a language). Greedy search, int8 ONNX, CPU, 20 s windows
+with `weight=cut`. Word error rate against the joined references after
+lowercasing and removing punctuation, with no other normalization, so
+the level is not comparable to a published score; "clips" decodes the
+same 192 clips one at a time and is what a perfect cut would give.
+
+| model | language | reference words | clips | pieces, overlap 3 | pieces, overlap 8 | whole |
+|---|---|---:|---:|---:|---:|---:|
+| Canary 1B v2 | Bulgarian | 3,963 | 9.7 | 16.2 | 10.2 | 53.6 |
+| Cohere Transcribe nano | Greek | 4,544 | 8.5 | 9.6 | 8.6 | 61.6 |
+| Whisper Turbo, stock encoder | Russian | 3,530 | 10.2 | 17.4 | 9.9 | 69.5 |
+
+With an 8 s overlap the pieces are within half a point of the clips
+decoded alone. With 3 s the cut often finds no pause, and a piece that
+ends inside a sentence can send the decoder into a repeated phrase:
+the worst recording has 216 word edits for Canary and 141 for Whisper
+at overlap 3, against 33 and 61 at overlap 8, and three Whisper
+recordings at overlap 3 have more than 100 word edits each. Decoded whole,
+Whisper reads only its first 30 s and the other two drop most of the
+recording.
+
+On the GPU (`--provider=cuda`), Cohere Transcribe gave the same text as
+on the CPU for the Greek sample and the 69 s Greek recording below with
+pieces (greedy; beam 4 and the parallel driver also returned all 120
+words), and with no `--encoder.*` option the same text as the binary
+before the change.
+
+A recording of one English sentence, 45 s of digital silence and the
+sentence again came back from Canary and Cohere Transcribe as one
+sentence before silent pieces were skipped and as both after; Whisper
+returned both with "you you" between them until its silent pieces were
+skipped too.
+
 ### Every family on one long recording (2026-12-11)
 
 A check that nothing is dropped or doubled, not a quality comparison:
@@ -416,7 +468,7 @@ sample. Word edits, after lowercasing and removing punctuation:
 | omnilingual LLM 1B | English | 161 | – | 0 | error | – | error |
 | Moonshine tiny | English | 161 | 92 | 11 | error | 15 | error |
 | Moonshine tiny, second generation | English | 161 | 456 | 13 | error | 19 | error |
-| Whisper Turbo, `position_offset` encoder | English | 161 | – | 129 | 129 | 153 | 137 |
+| Whisper Turbo, stock or `position_offset` encoder | English | 161 | 96 | 2 | error | 4 | error |
 
 Overlap 3 s, slack 1 s; a dash is an arm not run (the omnilingual LLM
 model returned nothing for the whole recording). "error" is the load-time refusal of a weight
@@ -438,7 +490,10 @@ fell inside a sentence, and the decoder dropped the fragment before it.
 With `--encoder.window.overlap=8` the same recordings gave 0 edits
 (Cohere, Greek), 5 (Canary, Bulgarian; 3 with its token LM fused at
 beam 3) and 2 (Cohere, English). For these families a wide overlap is
-the setting to start from.
+the setting to start from, as the joined test clips above confirm.
+
+The Whisper row's whole-recording figure is its first 30 s: one
+encoder call holds no more.
 
 On each family's short sample, the binary before these changes and the
 one after gave identical output with no `--encoder.*` option (16 model
@@ -590,18 +645,21 @@ bf16, because weights were dequantized on each call.
 
 ## Not done
 
-- Whisper on recordings of several windows (§ Whisper, known defect):
-  move it to pieces, with the EOT tail per piece and no position offset,
-  or find what its decoder still lacks.
-
 - Broader long-recording WER coverage, including untouched meetings and
   more model families; the eight-talk comparison above is exploratory,
-  and the pieces of § Pieces for attention decoders have been read on
-  single recordings, not scored on a test set.
-- Cohere Transcribe pieces with `--provider=cuda`: the encoder's outputs
-  stay on the device there and the piece join is on the host.
-- Pieces on a fixed-length LiteRT encoder (Canary and the omnilingual
-  LLM model on a Tensor TPU) have not been run on a device since they
+  and pieces are scored only on joined read clips of one language per
+  family (Canary, Cohere Transcribe, Whisper), not at all for Moonshine
+  or the omnilingual LLM model beyond one recording.
+- A piece that ends inside a sentence can start a repetition loop in
+  the decoder (Canary, Whisper). A wide overlap makes it rare; nothing
+  detects or stops one.
+- Whisper token timestamps across pieces: the int8 Turbo export tested
+  has no attention outputs, so only segment timestamps were checked
+  (they run to the end of a 74 s recording).
+- Whisper and Canary pieces with `--provider=cuda` have not been run;
+  Whisper's keys and values take the same host path as Cohere's.
+- Pieces on a fixed-length LiteRT encoder (Canary, Whisper and the
+  omnilingual LLM model on a Tensor TPU) have not been run on a device since they
   replaced joined windows; each piece is continued to the graph's length
   like a short utterance.
 - Windows or pieces for the families listed as not wired in § Scope.

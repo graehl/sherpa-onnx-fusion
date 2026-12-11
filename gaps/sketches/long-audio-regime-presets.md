@@ -189,6 +189,15 @@ User-directed (graehl, 2026-12-10): any model that carries a position
 signal gets its windows' offsets handled before it is stitch-encoded;
 Whisper's `--global-positions` is the one case done.
 
+Finding (2026-12-11, [chunked encoding](../../topics/chunked-encoding.md)):
+offsets on the encoder input were not sufficient for Whisper. With each
+window at its absolute position, one search over the joined memory
+still lost its place on recordings of several windows, as the other
+attention decoders do without any position table. Those families now
+take independently encoded pieces, so this audit matters for the
+families that blend windows (CTC, transducers) and for any future
+attempt to join an attention decoder's memory.
+
 A window at offset `s` needs treatment when a position signal depends on
 the index within the encoder call, at either of two places:
 
@@ -215,11 +224,12 @@ Audit, to complete before a family's windows are called supported:
 
 | family | encoder position signal | status |
 |---|---|---|
-| Whisper | absolute sinusoid table, input | offsets done (`--global-positions`); past-table rows untrained |
-| Cohere Transcribe | rotary (`/encoder/rotary_emb` in the shipped nano graph) | relative; no window support yet; decoder's view of the memory unchecked |
-| NeMo Parakeet, Canary (FastConformer) | relative, by architecture | not verified in the exports; Canary decoder's view of the memory unchecked |
+| Whisper | absolute sinusoid table, input | offsets done (`--global-positions`) and not enough: the decoder did not follow the joined memory; takes pieces from position zero |
+| Cohere Transcribe | rotary (`/encoder/rotary_emb` in the shipped nano graph) | relative; the decoder did not follow joined memory; takes pieces |
+| NeMo Parakeet, Canary (FastConformer) | relative, by architecture | not verified in the exports; Parakeet windows blend; Canary's decoder did not follow joined memory and takes pieces |
 | zipformer, w2v-BERT, WeNet, FireRed, Dolphin, MedASR, TeleSpeech, TDNN | not audited | windows run today without an offset |
-| Moonshine, Qwen3-ASR, Fun-ASR-Nano, OmniASR-LLM | not audited | no window support yet |
+| Moonshine, OmniASR-LLM | not audited | decoders did not follow joined memory; take pieces |
+| Qwen3-ASR, Fun-ASR-Nano | not audited | no window support yet |
 
 ## Unresolved
 

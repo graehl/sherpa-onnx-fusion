@@ -119,20 +119,20 @@ and TDT, § Matching the existing decoders).
   zipformer transducer and NeMo RNN-T and TDT; `--encoder.lengths` and
   `--encoder.pad-to` keep encoder inputs to a few lengths for a GPU or
   NPU. On a 92 s recording, 20 s windows cut peak memory 1.6 to 3.7 times
-  on three public models. Canary, Cohere Transcribe, Moonshine and the
-  omnilingual LLM model, whose decoders cannot follow joined windows, are
+  on three public models. Canary, Cohere Transcribe, Whisper, Moonshine
+  and the omnilingual LLM model, whose decoders cannot follow joined
+  windows, are
   instead cut into pieces at quiet audio, each searched on its own. For a
   family not wired to either, the option is an error at load.
-- ONNX Whisper can use the same window scheduler and blend per-layer
-  cross-attention keys and values before one decode. For example,
-  `--encoder.window.seconds=12 --encoder.window.overlap=3` works with
+- ONNX Whisper takes pieces too, with the stock encoder export: each
+  piece is encoded from position zero with its own silent tail, and
+  token and segment timestamps are moved to the piece's place in the
+  recording. For example, `--encoder.window.seconds=20
+  --encoder.window.weight=cut` works with
   `sherpa-onnx-offline-parallel --decode-threads=2`. The decoder must
-  accept variable-length cross-attention, and the encoder needs the
-  `position_offset` input for global audio positions. On recordings of
-  several windows the search loses text: the tested Korean Turbo
-  checkpoint skipped speech across windows, and the English Turbo export
-  returned at most 32 of 161 words of a 74 s recording.
-  See [Whisper windows](topics/chunked-encoding.md#whisper).
+  accept variable-length cross-attention. Joining Whisper windows for
+  one search, the earlier design, lost text on recordings of several
+  windows. See [Whisper windows](topics/chunked-encoding.md#whisper).
 - Whisper encoders can run as fixed-length, fixed-batch LiteRT graphs.
   The ONNX decoder and its fusion scorers work with either encoder.
   See [conversion, batching and Pixel TPU compilation](topics/litert-backend.md#whisper).

@@ -77,9 +77,12 @@ python scripts/whisper/copy_encoder_metadata.py \
 Pass that file as `--whisper-decoder` with the original tokens. Each
 LiteRT file has one fixed mel length and batch size. The offline parallel
 driver packs window or utterance batches up to that size. A partial batch
-uses spare slots and returns only the requested items. Enable stitching
-with `--encoder.window.seconds=12 --encoder.window.overlap=3`. The host
-supplies absolute sinusoidal position rows on Whisper's 20 ms grid.
+uses spare slots and returns only the requested items. A recording
+longer than the graph's length needs
+`--encoder.window.seconds=12 --encoder.window.weight=cut`, which cuts it
+into [pieces](chunked-encoding.md#whisper), each encoded from position
+zero; pieces have not been run on a LiteRT Whisper encoder. The host
+supplies the sinusoidal position rows on Whisper's 20 ms grid.
 
 The Tensor G6 compiler (2.3.0) placed all 1,705 operations of the
 12 s large-v3-turbo encoder (batch 1) and all 267 operations of the
