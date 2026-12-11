@@ -35,11 +35,25 @@ EncoderOutputBatch::EncoderOutputBatch(Ort::Value values,
 }
 
 EncoderOutputBatch::EncoderOutputBatch(std::vector<float> rows, int32_t frames,
-                                       int32_t dim)
+                                       int32_t dim,
+                                       std::vector<int32_t> piece_ends)
     : rows_(std::move(rows)),
       data_(rows_.data()),
       max_frames_(frames),
       dim_(dim),
-      frames_{frames} {}
+      frames_{frames},
+      piece_ends_(std::move(piece_ends)) {}
+
+std::vector<std::pair<int32_t, int32_t>> EncoderOutputBatch::Pieces(
+    int32_t item) const {
+  if (piece_ends_.empty()) return {{0, frames_[item]}};
+  std::vector<std::pair<int32_t, int32_t>> pieces;
+  int32_t begin = 0;
+  for (int32_t end : piece_ends_) {
+    pieces.emplace_back(begin, end);
+    begin = end;
+  }
+  return pieces;
+}
 
 }  // namespace sherpa_onnx

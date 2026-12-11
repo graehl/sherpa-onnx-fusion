@@ -70,6 +70,12 @@ struct OfflineEncoderConfig {
   // `lengths` in seconds, sorted; false on a malformed list.
   bool ParseLengths(std::vector<float> *seconds) const;
 
+  // Whether any option changes how an encoder runs (windows or allowed
+  // lengths); with none, every family encodes as upstream does.
+  bool Active() const {
+    return window.Enabled() || !lengths.empty() || pad_to > 0;
+  }
+
   void Register(ParseOptions *po);
   bool Validate() const;
   std::string ToString() const;
@@ -101,6 +107,17 @@ std::vector<int32_t> EvenWindowStarts(int32_t length, int32_t window,
                                       const std::vector<float> &loudness,
                                       int32_t grid,
                                       int32_t min_coverage_overlap = 0);
+
+// Where to cut between two neighbouring windows, for a model that takes
+// pieces instead of overlapping windows
+// (OfflineEncoderAdapter::search_per_window): the output frame s in
+// [begin, end], the windows' overlap, whose surrounding frames
+// [s - half_width, s + half_width) are quietest (lowest mean `loudness`,
+// one value per output frame), so that the cut falls in a pause and not
+// inside a word; of equally quiet frames, the one nearest the middle.
+// Requires 0 <= begin <= end <= loudness.size().
+int32_t QuietestSeam(const std::vector<float> &loudness, int32_t begin,
+                     int32_t end, int32_t half_width);
 
 // Accumulates windows' output rows into one sequence of output frames.
 class WindowBlend {

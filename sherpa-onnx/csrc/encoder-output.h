@@ -6,6 +6,7 @@
 #define SHERPA_ONNX_CSRC_ENCODER_OUTPUT_H_
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "onnxruntime_cxx_api.h"  // NOLINT
@@ -24,8 +25,11 @@ class EncoderOutputBatch {
   // or int32.
   EncoderOutputBatch(Ort::Value values, const Ort::Value &lengths);
   // One item of `frames` rows of `dim` values, such as an utterance's
-  // blended windows.
-  EncoderOutputBatch(std::vector<float> rows, int32_t frames, int32_t dim);
+  // blended windows. `piece_ends`, when not empty, are the frames at which
+  // a decoder must end one search and start the next (see Pieces);
+  // ascending, the last being `frames`.
+  EncoderOutputBatch(std::vector<float> rows, int32_t frames, int32_t dim,
+                     std::vector<int32_t> piece_ends = {});
 
   EncoderOutputBatch(const EncoderOutputBatch &) = delete;
   EncoderOutputBatch &operator=(const EncoderOutputBatch &) = delete;
@@ -39,6 +43,11 @@ class EncoderOutputBatch {
   const float *Row(int32_t item) const {
     return data_ + static_cast<size_t>(item) * max_frames_ * dim_;
   }
+  // The item's frames as [begin, end) ranges that a decoder searches one at
+  // a time, joining the transcripts: the outputs of pieces of a recording
+  // that were encoded separately (OfflineEncoderAdapter::search_per_window).
+  // One range holding all the frames otherwise.
+  std::vector<std::pair<int32_t, int32_t>> Pieces(int32_t item) const;
 
  private:
   Ort::Value values_{nullptr};
@@ -47,6 +56,7 @@ class EncoderOutputBatch {
   int32_t max_frames_ = 0;
   int32_t dim_ = 0;
   std::vector<int32_t> frames_;
+  std::vector<int32_t> piece_ends_;
 };
 
 }  // namespace sherpa_onnx

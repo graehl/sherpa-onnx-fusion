@@ -33,6 +33,49 @@ struct Segment {
   int32_t num_frames;
 };
 
+// Per feature frame, the sum of its (log filterbank) features: low means
+// quiet.
+std::vector<float> FeatureLoudness(const std::vector<float> &f,
+                                   int32_t feat_dim) {
+  std::vector<float> loudness(f.size() / feat_dim);
+  for (size_t t = 0; t != loudness.size(); ++t) {
+    const float *row = f.data() + t * feat_dim;
+    loudness[t] = std::accumulate(row, row + feat_dim, 0.0f);
+  }
+  return loudness;
+}
+
+// Per waveform sample, the mean square of the `grid` samples of its output
+// frame: a single sample's value says nothing about how quiet the audio is.
+std::vector<float> SampleLoudness(const std::vector<float> &samples,
+                                  int32_t grid) {
+  std::vector<float> loudness(samples.size());
+  for (size_t begin = 0; begin < samples.size(); begin += grid) {
+    const size_t end = std::min(samples.size(), begin + grid);
+    double energy = 0;
+    for (size_t i = begin; i != end; ++i) {
+      energy += static_cast<double>(samples[i]) * samples[i];
+    }
+    std::fill(loudness.begin() + begin, loudness.begin() + end,
+              static_cast<float>(energy / (end - begin)));
+  }
+  return loudness;
+}
+
+// The mean of each output frame's `grid` input units.
+std::vector<float> PerOutputFrame(const std::vector<float> &loudness,
+                                  int32_t grid) {
+  std::vector<float> frames((loudness.size() + grid - 1) / grid);
+  for (size_t j = 0; j != frames.size(); ++j) {
+    const size_t begin = j * grid;
+    const size_t end = std::min(loudness.size(), begin + grid);
+    frames[j] = std::accumulate(loudness.begin() + begin,
+                                loudness.begin() + end, 0.0f) /
+                (end - begin);
+  }
+  return frames;
+}
+
 }  // namespace
 
 void MoveStreamNormalizationToEncoder(const OfflineEncoderConfig &config,
@@ -85,7 +128,22 @@ OfflineStreamEncoder::OfflineStreamEncoder(OfflineEncoderAdapter adapter,
         "output is not a distribution");
     SHERPA_ONNX_EXIT(-1);
   }
+  if (adapter_.search_per_window && config_.weight != "cut") {
+    SHERPA_ONNX_LOGE(
+        "--encoder.window.weight=%s does not apply to this model: its decoder "
+        "loses its place in encoder windows that are blended or joined. Set "
+        "--encoder.window.weight=cut: the recording is cut at the quietest "
+        "0.2 s of each overlap into pieces of at most "
+        "--encoder.window.seconds, each piece is encoded and searched on its "
+        "own, and the transcripts are joined.",
+        config_.weight.c_str());
+    SHERPA_ONNX_EXIT(-1);
+  }
   schedule_ = ScheduleInUnits(config_, frame_seconds);
+  // A cut between pieces is placed by the quietest 0.2 s.
+  seam_half_width_ =
+      std::max(1, static_cast<int32_t>(std::lround(
+                      0.1f / (frame_seconds * adapter_.subsampling_factor))));
   if (!adapter_.fixed_input_frames)
     schedule_.window = PaddedLength(schedule_.window);
   if (schedule_.window - schedule_.min_overlap < adapter_.subsampling_factor) {
@@ -148,12 +206,9 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     }
     std::vector<int32_t> starts = {0};
     if (Windowed() && num_frames > schedule_.window) {
-      // Per frame, the sum of its features: low means quiet.
-      std::vector<float> loudness(num_frames);
-      for (int32_t t = 0; t != num_frames; ++t) {
-        const float *row = f.data() + static_cast<size_t>(t) * feat_dim;
-        loudness[t] = std::accumulate(row, row + feat_dim, 0.0f);
-      }
+      const std::vector<float> loudness = adapter_.fixed_feat_dim == 1
+                                              ? SampleLoudness(f, grid)
+                                              : FeatureLoudness(f, feat_dim);
       // Neighbours must share the front end's edge loss and both windows'
       // context-only frames, or some output frame is kept by neither.
       const int32_t context = std::max(
@@ -163,6 +218,52 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
       starts =
           EvenWindowStarts(num_frames, schedule_.window, schedule_, loudness,
                            grid, (kEdgeMarginFrames + 2 * context) * grid);
+      if (adapter_.search_per_window && starts.size() > 1) {
+        // Pieces, not windows: one cut in each overlap, where the audio is
+        // quietest, so that no audio is encoded twice and each piece is an
+        // utterance of its own to the encoder and to the decoder.
+        const std::vector<float> frame_loudness =
+            PerOutputFrame(loudness, grid);
+        if (per_utterance && audio_frames) {
+          Normalize(f.data(), audio_frames, feat_dim);
+        }
+        int32_t begin = 0;
+        for (size_t k = 0; k != starts.size(); ++k) {
+          int32_t end = num_frames;
+          if (k + 1 != starts.size()) {
+            // Within the overlap, and past the previous cut.
+            const int32_t lo =
+                std::max(starts[k + 1] + grid - 1, begin + grid) / grid;
+            const int32_t hi = (starts[k] + schedule_.window) / grid;
+            if (lo > hi) {
+              SHERPA_ONNX_LOGE(
+                  "--encoder.window.overlap leaves no room for a cut between "
+                  "pieces; it must be under half of --encoder.window.seconds");
+              SHERPA_ONNX_EXIT(-1);
+            }
+            end = grid * QuietestSeam(frame_loudness, lo, hi, seam_half_width_);
+          }
+          const float *from = f.data() + static_cast<size_t>(begin) * feat_dim;
+          Segment s{
+              i, begin,
+              std::vector<float>(
+                  from, from + static_cast<size_t>(end - begin) * feat_dim),
+              end - begin};
+          const int32_t speech = std::min(end, audio_frames) - begin;
+          if (!per_utterance && speech > 0) {
+            Normalize(s.features.data(), speech, feat_dim);
+          }
+          if (adapter_.continue_short_input &&
+              s.num_frames < adapter_.fixed_input_frames) {
+            ContinueWithQuietFrames(&s.features, feat_dim,
+                                    adapter_.fixed_input_frames);
+            s.num_frames = adapter_.fixed_input_frames;
+          }
+          segments.push_back(std::move(s));
+          begin = end;
+        }
+        continue;
+      }
     }
     if (starts.size() == 1) {
       if (audio_frames) Normalize(f.data(), audio_frames, feat_dim);
@@ -296,6 +397,26 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
         SHERPA_ONNX_EXIT(-1);
       }
       total = std::max(total, segments[k].start / grid + frames);
+    }
+    if (adapter_.search_per_window) {
+      // The pieces' outputs one after another, with where each ends.
+      std::vector<float> values;
+      std::vector<int32_t> piece_ends;
+      for (size_t k = first; k != end; ++k) {
+        const EncoderOutputBatch &out = *outputs[where[k].first];
+        const float *rows = out.Row(where[k].second);
+        const int32_t frames = out.Frames(where[k].second);
+        values.insert(values.end(), rows,
+                      rows + static_cast<size_t>(frames) * dim);
+        piece_ends.push_back(static_cast<int32_t>(values.size() / dim));
+      }
+      const int32_t joined = piece_ends.back();
+      stream->SetEncoderOutput(
+          std::make_shared<EncoderOutputBatch>(std::move(values), joined, dim,
+                                               std::move(piece_ends)),
+          0);
+      first = end;
+      continue;
     }
     WindowBlend blend(total, dim, adapter_.rows, config_);
     for (size_t k = first; k != end; ++k) {

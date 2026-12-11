@@ -235,6 +235,29 @@ std::vector<int32_t> EvenWindowStarts(int32_t length, int32_t window,
   return starts;
 }
 
+int32_t QuietestSeam(const std::vector<float> &loudness, int32_t begin,
+                     int32_t end, int32_t half_width) {
+  const auto size = static_cast<int32_t>(loudness.size());
+  const int32_t middle = begin + (end - begin) / 2;
+  int32_t best = middle;
+  double best_level = std::numeric_limits<double>::infinity();
+  for (int32_t s = begin; s <= end; ++s) {
+    const int32_t from = std::max(0, s - half_width);
+    const int32_t to = std::min(size, s + half_width);
+    if (from >= to) continue;
+    double level = 0;
+    for (int32_t f = from; f != to; ++f) level += loudness[f];
+    level /= to - from;
+    if (level < best_level ||
+        (level == best_level &&
+         std::abs(s - middle) < std::abs(best - middle))) {
+      best = s;
+      best_level = level;
+    }
+  }
+  return best;
+}
+
 WindowBlend::WindowBlend(int32_t num_frames, int32_t dim, Rows rows,
                          const OfflineEncoderWindowConfig &config)
     : num_frames_(num_frames),

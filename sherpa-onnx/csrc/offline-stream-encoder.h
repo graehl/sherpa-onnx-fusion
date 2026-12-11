@@ -45,6 +45,19 @@ struct OfflineEncoderAdapter {
   float padding_value = 0;
   // What the output holds, for blending windows.
   WindowBlend::Rows rows = WindowBlend::Rows::kHidden;
+  // true for an attention decoder that tracks where it is in the audio from
+  // what the encoder left in its states, which is relative to the start and
+  // end of each encoder call: a search over joined windows skips from the
+  // first seam to the end of the recording, and a search over part of one
+  // window's frames does not find the end and repeats itself. Such a model
+  // gets pieces instead of windows: the recording is cut once in each
+  // overlap of the window schedule, at its quietest 0.2 s (QuietestSeam),
+  // every piece is encoded as an utterance of its own (normalized, and for
+  // a fixed-length encoder continued, like one), and the stream's output
+  // lists the pieces' frames (EncoderOutputBatch::Pieces), each of which
+  // the decoder searches on its own. No audio is encoded twice. Requires
+  // --encoder.window.weight=cut.
+  bool search_per_window = false;
   OrtAllocator *allocator = nullptr;
   // Some attention models need normalized silence after the recording.
   // Returns (audio frames to keep, total frames including that silence).
@@ -64,8 +77,9 @@ struct OfflineEncoderAdapter {
                                         std::vector<int64_t>)>
       encode_at;
   int32_t max_batch_size = 0;  // 0 for an unrestricted batch
-  // When > 0, overrides stream->FeatureDim() (e.g. 1 for raw-waveform
-  // streams where FeatureDim() returns sample count).
+  // When > 0, overrides stream->FeatureDim(). 1 means the stream's frames
+  // are waveform samples (its FeatureDim() is then the sample count): window
+  // placement takes quiet audio from sample energy, not from a feature sum.
   int32_t fixed_feat_dim = 0;
 };
 
@@ -105,6 +119,9 @@ class OfflineStreamEncoder {
   WindowSchedule schedule_;
   std::vector<int32_t> lengths_;  // ascending
   int32_t pad_to_ = 0;            // 0: no rounding
+  // Output frames on each side of a cut between pieces whose loudness
+  // places it.
+  int32_t seam_half_width_ = 1;
 };
 
 // With windows on, takes a normalization the stream would compute over the

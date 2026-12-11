@@ -469,6 +469,142 @@ TEST(OfflineStreamEncoder, PadsInputsToTheAllowedLengths) {
   ExpectNear(out, EncodeAll({}, true, nullptr, &plain_whole), 0);
 }
 
+TEST(OfflineStreamEncoder, WaveformWindowsStartWhereSampleEnergyIsLow) {
+  constexpr int32_t kSamplesPerFrame = 320;  // 20 ms at 16 kHz
+  // 25 s at a constant negative level, digitally silent only in 0.2 s at
+  // 5.4 s and at 15.4 s: the two edges of a 10 s window starting there.
+  std::vector<float> samples(25 * 16000, -0.5f);
+  for (float quiet : {5.4f, 15.4f}) {
+    auto begin = samples.begin() + static_cast<int32_t>(quiet * 16000);
+    std::fill(begin, begin + 3200, 0.0f);
+  }
+  OfflineStream stream{OmnilingualAsrTag{}};
+  stream.AcceptWaveform(16000, samples.data(), samples.size());
+
+  Ort::AllocatorWithDefaultOptions allocator;
+  std::vector<int64_t> starts;
+  OfflineEncoderAdapter adapter;
+  adapter.allocator = allocator;
+  adapter.subsampling_factor = kSamplesPerFrame;
+  adapter.fixed_feat_dim = 1;
+  adapter.batch = false;
+  // One output frame per 320 samples: its first sample.
+  adapter.encode_at = [&](Ort::Value x, Ort::Value x_length,
+                          std::vector<int64_t> at) {
+    starts.push_back(at[0]);
+    const int64_t frames =
+        x.GetTensorTypeAndShapeInfo().GetShape()[1] / kSamplesPerFrame;
+    std::array<int64_t, 3> shape = {1, frames, 1};
+    auto out = Ort::Value::CreateTensor<float>(allocator, shape.data(), 3);
+    for (int64_t j = 0; j != frames; ++j) {
+      out.GetTensorMutableData<float>()[j] =
+          x.GetTensorData<float>()[j * kSamplesPerFrame];
+    }
+    x_length.GetTensorMutableData<int64_t>()[0] = frames;
+    std::vector<Ort::Value> ans;
+    ans.push_back(std::move(out));
+    ans.push_back(std::move(x_length));
+    return ans;
+  };
+  OfflineEncoderConfig config;
+  config.window.seconds = 10;
+  OfflineStreamEncoder encoder(std::move(adapter), config, 1.0f / 16);
+  OfflineStream *s = &stream;
+  encoder.Encode(&s, 1);
+
+  // Evenly spaced starts are 0, 5, 10 and 15 s; within the 1 s slack only
+  // the second has a start with both edges in silence.
+  EXPECT_EQ(starts, (std::vector<int64_t>{0, 271, 500, 750}));
+  int32_t item = 0;
+  auto out = stream.TakeEncoderOutput(&item);
+  ASSERT_EQ(out->Frames(item), 25 * 50);
+  for (int32_t j = 0; j != out->Frames(item); ++j) {
+    ASSERT_EQ(out->Row(item)[j], samples[j * kSamplesPerFrame]) << j;
+  }
+}
+
+TEST(QuietestSeam, PicksTheQuietestStretchElseTheMiddle) {
+  std::vector<float> loudness(40, 1.0f);
+  // No stretch is quieter than another: the middle of [10, 30].
+  EXPECT_EQ(QuietestSeam(loudness, 10, 30, 2), 20);
+  // Frames 24 to 27 are silent: the cut with two silent frames either side.
+  std::fill(loudness.begin() + 24, loudness.begin() + 28, 0.0f);
+  EXPECT_EQ(QuietestSeam(loudness, 10, 30, 2), 26);
+  // Silence outside the range is not reached.
+  EXPECT_EQ(QuietestSeam(loudness, 10, 20, 2), 15);
+  // A range of one frame, and one at the end of the recording.
+  EXPECT_EQ(QuietestSeam(loudness, 12, 12, 2), 12);
+  EXPECT_EQ(QuietestSeam(loudness, 40, 40, 2), 40);
+}
+
+TEST(OfflineStreamEncoder, SearchPerWindowEncodesPiecesCutAtQuietAudio) {
+  constexpr int32_t kSamplesPerFrame = 320;  // 20 ms at 16 kHz
+  // 25 s at a constant level, silent for 0.2 s at 7 s and at 12.4 s.
+  std::vector<float> samples(25 * 16000, 0.5f);
+  for (float quiet : {7.0f, 12.4f}) {
+    auto begin = samples.begin() + static_cast<int32_t>(quiet * 16000);
+    std::fill(begin, begin + 3200, 0.0f);
+  }
+  OfflineStream stream{OmnilingualAsrTag{}};
+  stream.AcceptWaveform(16000, samples.data(), samples.size());
+
+  Ort::AllocatorWithDefaultOptions allocator;
+  std::vector<int64_t> starts, lengths;
+  OfflineEncoderAdapter adapter;
+  adapter.allocator = allocator;
+  adapter.subsampling_factor = kSamplesPerFrame;
+  adapter.fixed_feat_dim = 1;
+  adapter.batch = false;
+  adapter.search_per_window = true;
+  // One output frame per 320 samples: its first sample.
+  adapter.encode_at = [&](Ort::Value x, Ort::Value x_length,
+                          std::vector<int64_t> at) {
+    const int64_t frames =
+        x.GetTensorTypeAndShapeInfo().GetShape()[1] / kSamplesPerFrame;
+    starts.push_back(at[0]);
+    lengths.push_back(frames);
+    std::array<int64_t, 3> shape = {1, frames, 1};
+    auto out = Ort::Value::CreateTensor<float>(allocator, shape.data(), 3);
+    for (int64_t j = 0; j != frames; ++j) {
+      out.GetTensorMutableData<float>()[j] =
+          x.GetTensorData<float>()[j * kSamplesPerFrame];
+    }
+    x_length.GetTensorMutableData<int64_t>()[0] = frames;
+    std::vector<Ort::Value> ans;
+    ans.push_back(std::move(out));
+    ans.push_back(std::move(x_length));
+    return ans;
+  };
+  OfflineEncoderConfig config;
+  config.window.seconds = 10;
+  config.window.slack = 0;
+  config.window.weight = "cut";
+  OfflineStreamEncoder encoder(std::move(adapter), config, 1.0f / 16);
+  OfflineStream *s = &stream;
+  encoder.Encode(&s, 1);
+
+  // Windows would start at 0, 5, 10 and 15 s. The cut in each overlap is at
+  // the middle of its silence (7.1 and 12.5 s), and with none, at the middle
+  // of the overlap (17.5 s). Each piece is encoded once, from its cut.
+  EXPECT_EQ(starts, (std::vector<int64_t>{0, 355, 625, 875}));
+  EXPECT_EQ(lengths, (std::vector<int64_t>{355, 270, 250, 375}));
+  int32_t item = 0;
+  auto out = stream.TakeEncoderOutput(&item);
+  ASSERT_EQ(out->Frames(item), 25 * 50);
+  for (int32_t j = 0; j != out->Frames(item); ++j) {
+    ASSERT_EQ(out->Row(item)[j], samples[j * kSamplesPerFrame]) << j;
+  }
+  using Pieces = std::vector<std::pair<int32_t, int32_t>>;
+  EXPECT_EQ(out->Pieces(item),
+            (Pieces{{0, 355}, {355, 625}, {625, 875}, {875, 1250}}));
+}
+
+TEST(EncoderOutputBatch, AnOutputThatWasNotCutIsOnePiece) {
+  EncoderOutputBatch whole(std::vector<float>(12), 4, 3);
+  using Pieces = std::vector<std::pair<int32_t, int32_t>>;
+  EXPECT_EQ(whole.Pieces(0), (Pieces{{0, 4}}));
+}
+
 TEST(ContinueWithQuietFrames, DrawsFromTheQuietestFrames) {
   // 40 frames of 2 values; frame t holds t + 10, except the two quietest.
   std::vector<float> f(80);
