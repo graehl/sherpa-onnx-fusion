@@ -64,6 +64,12 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
       SHERPA_ONNX_EXIT(-1);
     }
 
+    for (const char *boundary : {" ", "\xe2\x96\x81"}) {
+      if (word_boundary_id_ < 0 && symbol_table_.Contains(boundary)) {
+        word_boundary_id_ = symbol_table_[boundary];
+      }
+    }
+
     decoder_ = std::make_unique<OfflineOmnilingualAsrLlmBeamSearch>(
         model_.get(), symbol_table_, config_.fusion, width);
 
@@ -74,6 +80,7 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
     adapter.batch = model_->CanBatchEncoder();
     adapter.fixed_input_frames = model_->FixedEncoderSamples();
     adapter.max_batch_size = model_->FixedEncoderBatch();
+    adapter.search_per_window = true;
     adapter.normalize = OfflineOmnilingualAsrLlmModel::NormalizeWaveform;
     adapter.encode = [model = model_.get()](Ort::Value samples,
                                             Ort::Value lengths) {
@@ -122,24 +129,18 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
   }
 
   void DecodeStream(OfflineStream *s) const {
-    const auto &meta = model_->GetModelMetadata();
-    Ort::Value audio_embeds{nullptr};
-    int64_t num_frames = 0;
-
+    // What to search: the pieces of an encoder output, or one whole
+    // utterance encoded here.
+    std::shared_ptr<const EncoderOutputBatch> batch;
+    int32_t item = 0;
+    Ort::Value whole{nullptr};
+    int64_t whole_frames = 0;
     if (s->HasEncoderOutput()) {
-      int32_t item = 0;
-      auto batch = s->TakeEncoderOutput(&item);
-      num_frames = batch->Frames(item);
-      if (num_frames <= 0) {
+      batch = s->TakeEncoderOutput(&item);
+      if (batch->Frames(item) <= 0) {
         s->SetResult({});
         return;
       }
-      int64_t dim = batch->Dim();
-      std::array<int64_t, 3> shape{1, num_frames, dim};
-      audio_embeds =
-          Ort::Value::CreateTensor<float>(model_->Allocator(), shape.data(), 3);
-      std::copy_n(batch->Row(item), static_cast<size_t>(num_frames) * dim,
-                  audio_embeds.GetTensorMutableData<float>());
     } else {
       std::vector<float> samples = s->GetFrames();
       if (samples.empty()) {
@@ -158,10 +159,55 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
       Ort::Value lengths = Ort::Value::CreateTensor<int64_t>(
           mem_info, &len_v, 1, len_shape.data(), 1);
       auto out = model_->ForwardEncoder(std::move(x), std::move(lengths));
-      audio_embeds = std::move(out[0]);
-      num_frames = out[1].GetTensorData<int64_t>()[0];
+      whole = std::move(out[0]);
+      whole_frames = out[1].GetTensorData<int64_t>()[0];
     }
 
+    try {
+      std::vector<int32_t> tokens;
+      if (batch) {
+        // The pieces of a long utterance are searched one at a time and
+        // their tokens joined; an utterance encoded whole is one piece.
+        int64_t dim = batch->Dim();
+        for (const auto &piece : batch->Pieces(item)) {
+          int64_t num_frames = piece.second - piece.first;
+          if (num_frames <= 0) continue;
+          std::array<int64_t, 3> shape{1, num_frames, dim};
+          Ort::Value audio_embeds = Ort::Value::CreateTensor<float>(
+              model_->Allocator(), shape.data(), 3);
+          std::copy_n(batch->Row(item) + static_cast<size_t>(piece.first) * dim,
+                      static_cast<size_t>(num_frames) * dim,
+                      audio_embeds.GetTensorMutableData<float>());
+          auto piece_tokens = Search(s, std::move(audio_embeds), num_frames);
+          if (NeedsWordBoundary(tokens, piece_tokens)) {
+            tokens.push_back(word_boundary_id_);
+          }
+          tokens.insert(tokens.end(), piece_tokens.begin(), piece_tokens.end());
+        }
+      } else {
+        tokens = Search(s, std::move(whole), whole_frames);
+      }
+      s->SetResult(Convert(tokens));
+    } catch (const Ort::Exception &ex) {
+      SHERPA_ONNX_LOGE("OmniASR-LLM decode failed: %s", ex.what());
+      s->SetResult({});
+    }
+  }
+
+  // Whether to put the word boundary token between the tokens of two
+  // pieces: this model spells words in characters, and a piece neither
+  // starts nor ends with the boundary that separates it from its neighbour.
+  bool NeedsWordBoundary(const std::vector<int32_t> &before,
+                         const std::vector<int32_t> &after) const {
+    return word_boundary_id_ >= 0 && !before.empty() && !after.empty() &&
+           before.back() != word_boundary_id_ &&
+           after.front() != word_boundary_id_;
+  }
+
+  // One search over `num_frames` audio embeddings; returns its tokens.
+  std::vector<int32_t> Search(OfflineStream *s, Ort::Value audio_embeds,
+                              int64_t num_frames) const {
+    const auto &meta = model_->GetModelMetadata();
     const double seconds = static_cast<double>(num_frames) *
                            meta.subsampling_factor /
                            static_cast<double>(meta.sample_rate);
@@ -182,17 +228,8 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
         min_tokens = tb.min_tokens;
       }
     }
-
-    try {
-      int64_t lang_id = ResolveLangId(*s);
-      auto tokens = decoder_->Decode(std::move(audio_embeds), lang_id,
-                                     max_tokens, min_tokens);
-      auto r = Convert(tokens);
-      s->SetResult(r);
-    } catch (const Ort::Exception &ex) {
-      SHERPA_ONNX_LOGE("OmniASR-LLM decode failed: %s", ex.what());
-      s->SetResult({});
-    }
+    return decoder_->Decode(std::move(audio_embeds), ResolveLangId(*s),
+                            max_tokens, min_tokens);
   }
 
   OfflineRecognitionResult Convert(const std::vector<int32_t> &tokens) const {
@@ -230,6 +267,9 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
   std::unique_ptr<OfflineOmnilingualAsrLlmModel> model_;
   std::unique_ptr<OfflineOmnilingualAsrLlmBeamSearch> decoder_;
   std::unique_ptr<OfflineStreamEncoder> encoder_;
+  // The token between words, a space or U+2581; -1 if the vocabulary has
+  // neither.
+  int32_t word_boundary_id_ = -1;
 };
 
 }  // namespace sherpa_onnx

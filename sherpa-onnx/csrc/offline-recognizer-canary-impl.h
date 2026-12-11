@@ -193,30 +193,52 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
   }
 
   void DecodeStream(OfflineStream *s) const {
-    auto meta = model_->GetModelMetadata();
     std::vector<float> frames = s->GetFrames();
-    Ort::Value enc_states{nullptr};
-    Ort::Value enc_mask{nullptr};
+    std::vector<int32_t> tokens;
     if (s->HasEncoderOutput()) {
+      // The pieces of a long utterance are searched one at a time and
+      // their tokens joined; an utterance encoded whole is one piece.
       int32_t item = 0;
       auto batch = s->TakeEncoderOutput(&item);
-      int64_t time = batch->Frames(item);
       int64_t dim = batch->Dim();
-      std::array<int64_t, 3> shape{1, time, dim};
-      enc_states =
-          Ort::Value::CreateTensor<float>(model_->Allocator(), shape.data(), 3);
-      std::copy_n(batch->Row(item), static_cast<size_t>(time) * dim,
-                  enc_states.GetTensorMutableData<float>());
-      std::array<int64_t, 2> mask_shape{1, time};
-      enc_mask = Ort::Value::CreateTensor<bool>(model_->Allocator(),
-                                                mask_shape.data(), 2);
-      std::fill_n(enc_mask.GetTensorMutableData<bool>(), time, true);
+      for (const auto &piece : batch->Pieces(item)) {
+        int64_t time = piece.second - piece.first;
+        if (time == 0) continue;
+        std::array<int64_t, 3> shape{1, time, dim};
+        Ort::Value enc_states = Ort::Value::CreateTensor<float>(
+            model_->Allocator(), shape.data(), 3);
+        std::copy_n(batch->Row(item) + static_cast<size_t>(piece.first) * dim,
+                    static_cast<size_t>(time) * dim,
+                    enc_states.GetTensorMutableData<float>());
+        std::array<int64_t, 2> mask_shape{1, time};
+        Ort::Value enc_mask = Ort::Value::CreateTensor<bool>(
+            model_->Allocator(), mask_shape.data(), 2);
+        std::fill_n(enc_mask.GetTensorMutableData<bool>(), time, true);
+        auto piece_tokens =
+            Search(s, frames, std::move(enc_states), std::move(enc_mask));
+        tokens.insert(tokens.end(), piece_tokens.begin(), piece_tokens.end());
+      }
     } else {
       auto enc_out = RunEncoder(frames);
-      enc_states = std::move(enc_out[0]);
-      enc_mask = std::move(enc_out[2]);
       // enc_out[1] is discarded
+      tokens = Search(s, frames, std::move(enc_out[0]), std::move(enc_out[2]));
     }
+
+    auto r = Convert(tokens);
+
+    r.text = ApplyInverseTextNormalization(std::move(r.text));
+    r.text = ApplyHomophoneReplacer(std::move(r.text));
+
+    s->SetResult(r);
+  }
+
+  // One search over encoder states; `frames` are the stream's features.
+  // Returns the tokens without the final eos.
+  std::vector<int32_t> Search(OfflineStream *s,
+                              const std::vector<float> &frames,
+                              Ort::Value enc_states,
+                              Ort::Value enc_mask) const {
+    auto meta = model_->GetModelMetadata();
     std::vector<int32_t> decoder_input = GetInitialDecoderInput(*s);
     auto decoder_states = model_->GetInitialDecoderStates();
     Ort::Value logits{nullptr};
@@ -283,12 +305,7 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
       tokens.pop_back();
     }
 
-    auto r = Convert(tokens);
-
-    r.text = ApplyInverseTextNormalization(std::move(r.text));
-    r.text = ApplyHomophoneReplacer(std::move(r.text));
-
-    s->SetResult(r);
+    return tokens;
   }
 
   OfflineRecognizerConfig GetConfig() const override { return config_; }
@@ -481,6 +498,7 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
     // The fixed-length graph is exported without the length mask.
     adapter.continue_short_input = adapter.fixed_input_frames > 0;
     adapter.max_batch_size = model_->FixedEncoderBatch();
+    adapter.search_per_window = true;
     adapter.encode = [model = model_.get()](Ort::Value features,
                                             Ort::Value lengths) {
       auto out = model->ForwardEncoder(std::move(features), std::move(lengths));
