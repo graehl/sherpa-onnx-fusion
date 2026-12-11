@@ -138,42 +138,110 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
                                      s->WhisperFeatureFrames());
     int32_t num_frames = extent.first;
     try {
-      auto cross_kv = s->HasEncoderOutput()
-                          ? TakeWhisperCrossAttention(model_.get(), s)
-                          : EncodeOne(s, extent);
-      if (config_.model_config.whisper.enable_segment_timestamps &&
-          num_frames > 3000) {
-        SHERPA_ONNX_LOGE(
-            "Whisper segment timestamp tokens cover only 30 seconds");
-        s->SetResult({});
-        return;
+      // A recording that was cut into pieces is searched one piece at a
+      // time and the results joined; any other is one piece.
+      int32_t item = 0;
+      std::shared_ptr<const EncoderOutputBatch> batch;
+      std::vector<EncoderOutputPiece> pieces(1);
+      pieces[0].input_end = num_frames;
+      if (s->HasEncoderOutput()) {
+        batch = s->TakeEncoderOutput(&item);
+        pieces = batch->Pieces(item);
       }
       OfflineWhisperDecodeParams params{
           std::move(effective_language), std::move(language_candidate_ids),
           s->GetOptionInt("max_tokens_per_second",
                           config_.model_config.whisper.max_tokens_per_second),
           s->GetOptionInt("max_context_tokens", 0)};
+      SpeechTokenBounds bounds;
+      bool bounded = false;
       if (!config_.fusion.speech_token_bounds.empty()) {
         SpeechTokenBoundsConfig sb_cfg;
         if (SpeechTokenBoundsConfig::ParseJson(
                 config_.fusion.speech_token_bounds, &sb_cfg)) {
-          auto tb = ComputeSpeechTokenBounds(*s, sb_cfg, /*model_max_ctx=*/0,
-                                             params.max_tokens_per_second);
-          params.max_tokens_override = tb.max_tokens;
-          params.min_tokens = tb.min_tokens;
+          bounds = ComputeSpeechTokenBounds(*s, sb_cfg, /*model_max_ctx=*/0,
+                                            params.max_tokens_per_second);
+          bounded = true;
         }
       }
-      auto results =
-          decoder_->Decode(std::move(cross_kv.first),
-                           std::move(cross_kv.second), num_frames, params);
-
-      auto r = Convert(results[0], symbol_table_);
+      // For telling a piece of digital silence, which has no text but for
+      // which Whisper invents some.
+      std::vector<float> features;
+      if (pieces.size() > 1) features = s->GetFrames();
+      const auto dim = static_cast<size_t>(s->FeatureDim());
+      OfflineRecognitionResult r;
+      for (size_t k = 0; k != pieces.size(); ++k) {
+        const auto &piece = pieces[k];
+        const int32_t piece_frames =
+            std::min(piece.input_end, num_frames) - piece.input_begin;
+        if (batch && (piece.begin == piece.end || piece_frames <= 0)) continue;
+        if (pieces.size() > 1) {
+          auto range = std::minmax_element(
+              features.begin() + piece.input_begin * dim,
+              features.begin() + (piece.input_begin + piece_frames) * dim);
+          if (*range.second - *range.first <= 1e-3f) continue;
+        }
+        if (config_.model_config.whisper.enable_segment_timestamps &&
+            piece_frames > 3000) {
+          SHERPA_ONNX_LOGE(
+              "Whisper segment timestamp tokens cover only 30 seconds");
+          s->SetResult({});
+          return;
+        }
+        auto cross_kv = batch
+                            ? WhisperCrossAttention(model_.get(), *batch, item,
+                                                    piece.begin, piece.end)
+                            : EncodeOne(s, extent);
+        if (bounded) {
+          const auto part = ScaleSpeechTokenBounds(
+              bounds, num_frames > 0
+                          ? static_cast<double>(piece_frames) / num_frames
+                          : 1.0);
+          params.max_tokens_override = part.max_tokens;
+          params.min_tokens = part.min_tokens;
+        }
+        auto results =
+            decoder_->Decode(std::move(cross_kv.first),
+                             std::move(cross_kv.second), piece_frames, params);
+        auto part = Convert(results[0], symbol_table_);
+        // Every piece is in the language of the first.
+        if (params.language.empty()) params.language = part.lang;
+        if (pieces.size() == 1) {
+          r = std::move(part);
+        } else {
+          AppendPiece(std::move(part), piece.input_begin * 0.01f, &r);
+        }
+      }
       ApplyTopKLangProbs(s->GetOptionInt("top_k_langs", 0), &r.lang_probs);
       s->SetResult(r);
     } catch (const Ort::Exception &ex) {
       SHERPA_ONNX_LOGE("Whisper decode failed for %d frames: %s", num_frames,
                        ex.what());
       s->SetResult({});
+    }
+  }
+
+  // Adds the result of a piece that starts `offset` seconds into the
+  // recording to the recording's result.
+  static void AppendPiece(OfflineRecognitionResult piece, float offset,
+                          OfflineRecognitionResult *r) {
+    if (r->lang.empty()) {
+      r->lang = std::move(piece.lang);
+      r->lang_probs = std::move(piece.lang_probs);
+    }
+    r->text += piece.text;
+    r->tokens.insert(r->tokens.end(), piece.tokens.begin(), piece.tokens.end());
+    for (float t : piece.timestamps) r->timestamps.push_back(t + offset);
+    r->durations.insert(r->durations.end(), piece.durations.begin(),
+                        piece.durations.end());
+    for (float t : piece.segment_timestamps) {
+      r->segment_timestamps.push_back(t + offset);
+    }
+    r->segment_durations.insert(r->segment_durations.end(),
+                                piece.segment_durations.begin(),
+                                piece.segment_durations.end());
+    for (auto &text : piece.segment_texts) {
+      r->segment_texts.push_back(std::move(text));
     }
   }
 
