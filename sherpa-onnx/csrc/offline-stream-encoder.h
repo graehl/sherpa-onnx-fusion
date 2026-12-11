@@ -58,6 +58,11 @@ struct OfflineEncoderAdapter {
   // the decoder searches on its own. No audio is encoded twice. Requires
   // --encoder.window.weight=cut.
   bool search_per_window = false;
+  // For search_per_window: frames of padding_value to put after a piece of
+  // `frames` frames, once it is normalized; empty for none. A piece gets
+  // what input_extent gives a whole utterance, which is not applied to a
+  // recording that is cut.
+  std::function<int32_t(int32_t frames)> piece_tail;
   OrtAllocator *allocator = nullptr;
   // Some attention models need normalized silence after the recording.
   // Returns (audio frames to keep, total frames including that silence).

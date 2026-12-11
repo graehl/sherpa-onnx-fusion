@@ -169,23 +169,27 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
         // The pieces of a long utterance are searched one at a time and
         // their tokens joined; an utterance encoded whole is one piece.
         int64_t dim = batch->Dim();
+        const double samples = s->FeatureDim();
         for (const auto &piece : batch->Pieces(item)) {
-          int64_t num_frames = piece.second - piece.first;
+          int64_t num_frames = piece.end - piece.begin;
           if (num_frames <= 0) continue;
           std::array<int64_t, 3> shape{1, num_frames, dim};
           Ort::Value audio_embeds = Ort::Value::CreateTensor<float>(
               model_->Allocator(), shape.data(), 3);
-          std::copy_n(batch->Row(item) + static_cast<size_t>(piece.first) * dim,
+          std::copy_n(batch->Row(item) + static_cast<size_t>(piece.begin) * dim,
                       static_cast<size_t>(num_frames) * dim,
                       audio_embeds.GetTensorMutableData<float>());
-          auto piece_tokens = Search(s, std::move(audio_embeds), num_frames);
+          auto piece_tokens = Search(
+              s, std::move(audio_embeds), num_frames,
+              (std::min<double>(piece.input_end, samples) - piece.input_begin) /
+                  samples);
           if (NeedsWordBoundary(tokens, piece_tokens)) {
             tokens.push_back(word_boundary_id_);
           }
           tokens.insert(tokens.end(), piece_tokens.begin(), piece_tokens.end());
         }
       } else {
-        tokens = Search(s, std::move(whole), whole_frames);
+        tokens = Search(s, std::move(whole), whole_frames, 1.0);
       }
       s->SetResult(Convert(tokens));
     } catch (const Ort::Exception &ex) {
@@ -204,9 +208,10 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
            after.front() != word_boundary_id_;
   }
 
-  // One search over `num_frames` audio embeddings; returns its tokens.
+  // One search over `num_frames` audio embeddings that came from
+  // `fraction` of the stream's samples; returns its tokens.
   std::vector<int32_t> Search(OfflineStream *s, Ort::Value audio_embeds,
-                              int64_t num_frames) const {
+                              int64_t num_frames, double fraction) const {
     const auto &meta = model_->GetModelMetadata();
     const double seconds = static_cast<double>(num_frames) *
                            meta.subsampling_factor /
@@ -222,8 +227,9 @@ class OfflineRecognizerOmnilingualAsrLlmImpl : public OfflineRecognizerImpl {
       SpeechTokenBoundsConfig sb_cfg;
       if (SpeechTokenBoundsConfig::ParseJson(config_.fusion.speech_token_bounds,
                                              &sb_cfg)) {
-        auto tb =
-            ComputeSpeechTokenBounds(*s, sb_cfg, meta.max_seq_len, max_tps);
+        auto tb = ScaleSpeechTokenBounds(
+            ComputeSpeechTokenBounds(*s, sb_cfg, meta.max_seq_len, max_tps),
+            fraction);
         max_tokens = tb.max_tokens;
         min_tokens = tb.min_tokens;
       }

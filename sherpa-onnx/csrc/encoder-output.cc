@@ -4,6 +4,7 @@
 
 #include "sherpa-onnx/csrc/encoder-output.h"
 
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -36,22 +37,34 @@ EncoderOutputBatch::EncoderOutputBatch(Ort::Value values,
 
 EncoderOutputBatch::EncoderOutputBatch(std::vector<float> rows, int32_t frames,
                                        int32_t dim,
-                                       std::vector<int32_t> piece_ends)
+                                       std::vector<int32_t> piece_ends,
+                                       std::vector<int32_t> piece_input_ends)
     : rows_(std::move(rows)),
       data_(rows_.data()),
       max_frames_(frames),
       dim_(dim),
       frames_{frames},
-      piece_ends_(std::move(piece_ends)) {}
+      piece_ends_(std::move(piece_ends)),
+      piece_input_ends_(std::move(piece_input_ends)) {
+  if (piece_input_ends_.size() != piece_ends_.size()) {
+    SHERPA_ONNX_LOGE("%d pieces with %d input ends",
+                     static_cast<int32_t>(piece_ends_.size()),
+                     static_cast<int32_t>(piece_input_ends_.size()));
+    SHERPA_ONNX_EXIT(-1);
+  }
+}
 
-std::vector<std::pair<int32_t, int32_t>> EncoderOutputBatch::Pieces(
-    int32_t item) const {
-  if (piece_ends_.empty()) return {{0, frames_[item]}};
-  std::vector<std::pair<int32_t, int32_t>> pieces;
-  int32_t begin = 0;
-  for (int32_t end : piece_ends_) {
-    pieces.emplace_back(begin, end);
-    begin = end;
+std::vector<EncoderOutputPiece> EncoderOutputBatch::Pieces(int32_t item) const {
+  if (piece_ends_.empty()) {
+    return {{0, frames_[item], 0, std::numeric_limits<int32_t>::max()}};
+  }
+  std::vector<EncoderOutputPiece> pieces;
+  int32_t begin = 0, input_begin = 0;
+  for (size_t k = 0; k != piece_ends_.size(); ++k) {
+    pieces.push_back(
+        {begin, piece_ends_[k], input_begin, piece_input_ends_[k]});
+    begin = piece_ends_[k];
+    input_begin = piece_input_ends_[k];
   }
   return pieces;
 }

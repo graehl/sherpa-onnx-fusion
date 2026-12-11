@@ -201,27 +201,39 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
       int32_t item = 0;
       auto batch = s->TakeEncoderOutput(&item);
       int64_t dim = batch->Dim();
-      for (const auto &piece : batch->Pieces(item)) {
-        int64_t time = piece.second - piece.first;
+      const auto feat_dim = static_cast<size_t>(s->FeatureDim());
+      const auto pieces = batch->Pieces(item);
+      for (const auto &piece : pieces) {
+        int64_t time = piece.end - piece.begin;
         if (time == 0) continue;
+        // The piece's own features: whether it has signal, and its share
+        // of the utterance's token bounds.
+        const size_t from = piece.input_begin * feat_dim;
+        const size_t to = std::min(frames.size(), piece.input_end * feat_dim);
+        const bool has_signal = HasSignal(frames.data() + from, to - from);
+        // A silent piece of a recording has no text; the search could only
+        // invent some.
+        if (pieces.size() > 1 && !has_signal) continue;
         std::array<int64_t, 3> shape{1, time, dim};
         Ort::Value enc_states = Ort::Value::CreateTensor<float>(
             model_->Allocator(), shape.data(), 3);
-        std::copy_n(batch->Row(item) + static_cast<size_t>(piece.first) * dim,
+        std::copy_n(batch->Row(item) + static_cast<size_t>(piece.begin) * dim,
                     static_cast<size_t>(time) * dim,
                     enc_states.GetTensorMutableData<float>());
         std::array<int64_t, 2> mask_shape{1, time};
         Ort::Value enc_mask = Ort::Value::CreateTensor<bool>(
             model_->Allocator(), mask_shape.data(), 2);
         std::fill_n(enc_mask.GetTensorMutableData<bool>(), time, true);
-        auto piece_tokens =
-            Search(s, frames, std::move(enc_states), std::move(enc_mask));
+        auto piece_tokens = Search(
+            s, has_signal, static_cast<double>(to - from) / frames.size(),
+            std::move(enc_states), std::move(enc_mask));
         tokens.insert(tokens.end(), piece_tokens.begin(), piece_tokens.end());
       }
     } else {
       auto enc_out = RunEncoder(frames);
       // enc_out[1] is discarded
-      tokens = Search(s, frames, std::move(enc_out[0]), std::move(enc_out[2]));
+      tokens = Search(s, HasSignal(frames.data(), frames.size()), 1.0,
+                      std::move(enc_out[0]), std::move(enc_out[2]));
     }
 
     auto r = Convert(tokens);
@@ -232,11 +244,21 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
     s->SetResult(r);
   }
 
-  // One search over encoder states; `frames` are the stream's features.
-  // Returns the tokens without the final eos.
-  std::vector<int32_t> Search(OfflineStream *s,
-                              const std::vector<float> &frames,
-                              Ort::Value enc_states,
+  // Whether n feature values hold more than silence.
+  bool HasSignal(const float *features, size_t n) const {
+    if (config_.feat_config.nemo_normalize_in_stream) {
+      return CanaryHasSignal(features, static_cast<int32_t>(n));
+    }
+    if (n == 0) return false;
+    auto mm = std::minmax_element(features, features + n);
+    return (*mm.second - *mm.first) > 1e-3f;
+  }
+
+  // One search over encoder states that came from `fraction` of the
+  // stream's frames, which have signal or not. Returns the tokens without
+  // the final eos.
+  std::vector<int32_t> Search(OfflineStream *s, bool has_signal,
+                              double fraction, Ort::Value enc_states,
                               Ort::Value enc_mask) const {
     auto meta = model_->GetModelMetadata();
     std::vector<int32_t> decoder_input = GetInitialDecoderInput(*s);
@@ -255,14 +277,6 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
         enc_states.GetTensorTypeAndShapeInfo().GetShape()[1] *
         meta.subsampling_factor;
 
-    bool has_signal = false;
-    if (config_.feat_config.nemo_normalize_in_stream) {
-      has_signal = CanaryHasSignal(frames.data(), frames.size());
-    } else if (!frames.empty()) {
-      auto mm = std::minmax_element(frames.begin(), frames.end());
-      has_signal = (*mm.second - *mm.first) > 1e-3f;
-    }
-
     // Assume 30 tokens per second. It is to avoid the following for loop
     // running indefinitely.
     int32_t num_tokens =
@@ -272,9 +286,10 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
       SpeechTokenBoundsConfig sb_cfg;
       if (SpeechTokenBoundsConfig::ParseJson(config_.fusion.speech_token_bounds,
                                              &sb_cfg)) {
-        auto tb =
+        auto tb = ScaleSpeechTokenBounds(
             ComputeSpeechTokenBounds(*s, sb_cfg, /*model_max_ctx=*/0,
-                                     /*fallback_max_tokens_per_second=*/30);
+                                     /*fallback_max_tokens_per_second=*/30),
+            fraction);
         num_tokens = tb.max_tokens;
         min_tokens = tb.min_tokens;
       }

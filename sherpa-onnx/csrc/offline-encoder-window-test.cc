@@ -18,6 +18,7 @@
 #include "sherpa-onnx/csrc/offline-cross-attention-rows.h"
 #include "sherpa-onnx/csrc/offline-stream-encoder.h"
 #include "sherpa-onnx/csrc/offline-stream.h"
+#include "sherpa-onnx/csrc/speech-token-bounds.h"
 
 namespace sherpa_onnx {
 
@@ -594,15 +595,109 @@ TEST(OfflineStreamEncoder, SearchPerWindowEncodesPiecesCutAtQuietAudio) {
   for (int32_t j = 0; j != out->Frames(item); ++j) {
     ASSERT_EQ(out->Row(item)[j], samples[j * kSamplesPerFrame]) << j;
   }
-  using Pieces = std::vector<std::pair<int32_t, int32_t>>;
-  EXPECT_EQ(out->Pieces(item),
-            (Pieces{{0, 355}, {355, 625}, {625, 875}, {875, 1250}}));
+  // Each piece's output frames, and the samples it was encoded from.
+  using Pieces = std::vector<EncoderOutputPiece>;
+  EXPECT_EQ(out->Pieces(item), (Pieces{{0, 355, 0, 355 * 320},
+                                       {355, 625, 355 * 320, 625 * 320},
+                                       {625, 875, 625 * 320, 875 * 320},
+                                       {875, 1250, 875 * 320, 1250 * 320}}));
+}
+
+TEST(OfflineStreamEncoder, APieceIsFollowedByItsTail) {
+  // 25 s of samples; 10 s windows cut it into pieces, each followed by two
+  // output frames of padding. The tail that the extent of a whole recording
+  // adds (100 frames) is not applied to a recording that is cut.
+  constexpr int32_t kSamplesPerFrame = 320;
+  std::vector<float> samples(25 * 16000, 0.5f);
+  OfflineStream stream{OmnilingualAsrTag{}};
+  stream.AcceptWaveform(16000, samples.data(), samples.size());
+
+  Ort::AllocatorWithDefaultOptions allocator;
+  std::vector<int64_t> lengths;
+  OfflineEncoderAdapter adapter;
+  adapter.allocator = allocator;
+  adapter.subsampling_factor = kSamplesPerFrame;
+  adapter.fixed_feat_dim = 1;
+  adapter.batch = false;
+  adapter.search_per_window = true;
+  adapter.padding_value = -1;
+  adapter.input_extent = [](int32_t n) {
+    return std::make_pair(n, n + 100 * kSamplesPerFrame);
+  };
+  adapter.piece_tail = [](int32_t) { return 2 * kSamplesPerFrame; };
+  // One output frame per 320 samples: its first sample.
+  adapter.encode = [&](Ort::Value x, Ort::Value x_length) {
+    const int64_t frames =
+        x.GetTensorTypeAndShapeInfo().GetShape()[1] / kSamplesPerFrame;
+    lengths.push_back(frames);
+    std::array<int64_t, 3> shape = {1, frames, 1};
+    auto out = Ort::Value::CreateTensor<float>(allocator, shape.data(), 3);
+    for (int64_t j = 0; j != frames; ++j) {
+      out.GetTensorMutableData<float>()[j] =
+          x.GetTensorData<float>()[j * kSamplesPerFrame];
+    }
+    x_length.GetTensorMutableData<int64_t>()[0] = frames;
+    std::vector<Ort::Value> ans;
+    ans.push_back(std::move(out));
+    ans.push_back(std::move(x_length));
+    return ans;
+  };
+  OfflineEncoderConfig config;
+  config.window.seconds = 10;
+  config.window.slack = 0;
+  config.window.weight = "cut";
+  OfflineStreamEncoder encoder(std::move(adapter), config, 1.0f / 16);
+  OfflineStream *s = &stream;
+  encoder.Encode(&s, 1);
+
+  int32_t item = 0;
+  auto out = stream.TakeEncoderOutput(&item);
+  const auto pieces = out->Pieces(item);
+  ASSERT_EQ(pieces.size(), 4u);
+  ASSERT_EQ(lengths.size(), pieces.size());
+  int32_t input = 0, output = 0;
+  for (size_t k = 0; k != pieces.size(); ++k) {
+    const int32_t audio =
+        (pieces[k].input_end - pieces[k].input_begin) / kSamplesPerFrame;
+    EXPECT_EQ(pieces[k].input_begin, input);
+    EXPECT_EQ(pieces[k].begin, output);
+    EXPECT_EQ(pieces[k].end - pieces[k].begin, audio + 2);
+    EXPECT_EQ(lengths[k], audio + 2);
+    for (int32_t j = pieces[k].begin; j != pieces[k].end; ++j) {
+      EXPECT_EQ(out->Row(item)[j], j < pieces[k].begin + audio ? 0.5f : -1.0f);
+    }
+    input = pieces[k].input_end;
+    output = pieces[k].end;
+  }
+  EXPECT_EQ(input, 25 * 16000);
+  EXPECT_EQ(output, out->Frames(item));
 }
 
 TEST(EncoderOutputBatch, AnOutputThatWasNotCutIsOnePiece) {
   EncoderOutputBatch whole(std::vector<float>(12), 4, 3);
-  using Pieces = std::vector<std::pair<int32_t, int32_t>>;
-  EXPECT_EQ(whole.Pieces(0), (Pieces{{0, 4}}));
+  const auto pieces = whole.Pieces(0);
+  ASSERT_EQ(pieces.size(), 1u);
+  EXPECT_EQ(pieces[0].begin, 0);
+  EXPECT_EQ(pieces[0].end, 4);
+  EXPECT_EQ(pieces[0].input_begin, 0);
+  EXPECT_GE(pieces[0].input_end, 1 << 30);
+}
+
+TEST(ScaleSpeechTokenBounds, GivesAPieceItsShare) {
+  SpeechTokenBounds whole;
+  whole.min_tokens = 10;
+  whole.max_tokens = 101;
+  whole.speech_seconds = 8;
+  auto part = ScaleSpeechTokenBounds(whole, 0.25);
+  EXPECT_EQ(part.min_tokens, 2);
+  EXPECT_EQ(part.max_tokens, 26);
+  EXPECT_FLOAT_EQ(part.speech_seconds, 2);
+  auto all = ScaleSpeechTokenBounds(whole, 1.0);
+  EXPECT_EQ(all.min_tokens, 10);
+  EXPECT_EQ(all.max_tokens, 101);
+  // No limit stays no limit.
+  whole.max_tokens = 0;
+  EXPECT_EQ(ScaleSpeechTokenBounds(whole, 0.5).max_tokens, 0);
 }
 
 TEST(ContinueWithQuietFrames, DrawsFromTheQuietestFrames) {

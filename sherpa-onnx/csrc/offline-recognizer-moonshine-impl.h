@@ -123,9 +123,9 @@ class OfflineRecognizerMoonshineImpl : public OfflineRecognizerImpl {
         int32_t item = 0;
         auto batch = s->TakeEncoderOutput(&item);
         for (const auto &piece : batch->Pieces(item)) {
-          if (piece.first == piece.second) continue;
+          if (piece.begin == piece.end) continue;
           auto results = decoder_->Decode(MoonshineEncoderStates(
-              model_->Allocator(), *batch, item, piece.first, piece.second));
+              model_->Allocator(), *batch, item, piece.begin, piece.end));
           result.tokens.insert(result.tokens.end(), results[0].tokens.begin(),
                                results[0].tokens.end());
         }

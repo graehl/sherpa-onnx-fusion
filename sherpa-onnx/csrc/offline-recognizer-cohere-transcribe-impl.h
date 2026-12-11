@@ -172,10 +172,12 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
 
   bool HonorsEncoderOptions() const override { return true; }
 
-  // Encodes ahead only on the host (see MakeCohereTranscribeStreamEncoder);
-  // a silent stream is never encoded, as in DecodeStream.
+  // A silent stream is never encoded, as in DecodeStream. On the GPU with
+  // no --encoder.* option the encoder output stays on the device, so
+  // DecodeStream encodes.
   void EncodeStreams(OfflineStream **ss, int32_t n) const override {
-    if (Contains(config_.model_config.provider, "cuda")) return;
+    if (!encoder_->Active() && Contains(config_.model_config.provider, "cuda"))
+      return;
     std::vector<OfflineStream *> todo;
     for (int32_t i = 0; i != n; ++i) {
       if (!ss[i]->HasEncoderOutput() && HasSignal(ss[i]->GetFrames())) {
@@ -311,14 +313,25 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
         // their tokens joined; an utterance encoded whole is one piece.
         int32_t item = 0;
         auto batch = s->TakeEncoderOutput(&item);
-        for (const auto &piece : batch->Pieces(item)) {
-          if (piece.first == piece.second) continue;
+        const auto pieces = batch->Pieces(item);
+        for (const auto &piece : pieces) {
+          if (piece.begin == piece.end) continue;
+          const int32_t piece_frames =
+              std::min(piece.input_end, num_frames) - piece.input_begin;
+          // A silent piece of a recording has no text, like a silent clip.
+          if (pieces.size() > 1 &&
+              !HasSignal({f.begin() + piece.input_begin * feat_dim,
+                          f.begin() +
+                              (piece.input_begin + piece_frames) * feat_dim})) {
+            continue;
+          }
           auto tokens =
               Search(s,
                      CohereTranscribeCrossAttention(model_.get(), *batch, item,
-                                                    piece.first, piece.second),
+                                                    piece.begin, piece.end),
                      prompt_ids, eos,
-                     (piece.second - piece.first) * kCohereSubsamplingFactor);
+                     (piece.end - piece.begin) * kCohereSubsamplingFactor,
+                     static_cast<double>(piece_frames) / num_frames);
           result.tokens.insert(result.tokens.end(), tokens.begin(),
                                tokens.end());
         }
@@ -329,7 +342,7 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
         Ort::Value mel = Ort::Value::CreateTensor(
             memory_info, f.data(), f.size(), shape.data(), shape.size());
         result.tokens = Search(s, model_->ForwardEncoder(std::move(mel)),
-                               prompt_ids, eos, num_frames);
+                               prompt_ids, eos, num_frames, 1.0);
       }
 
       auto r = Convert(result, symbol_table_);
@@ -345,11 +358,13 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
 
  private:
   // One search over cross-attention keys and values that came from
-  // `num_feature_frames` feature frames; returns its tokens.
+  // `num_feature_frames` feature frames, `fraction` of the stream's;
+  // returns its tokens.
   std::vector<int32_t> Search(OfflineStream *s,
                               std::pair<Ort::Value, Ort::Value> cross_kv,
                               const std::vector<int64_t> &prompt_ids,
-                              int64_t eos, int32_t num_feature_frames) const {
+                              int64_t eos, int32_t num_feature_frames,
+                              double fraction) const {
     std::vector<OfflineCohereTranscribeDecoderResult> results;
     if (!config_.fusion.speech_token_bounds.empty()) {
       if (auto *beam = dynamic_cast<OfflineCohereTranscribeBeamSearch *>(
@@ -357,9 +372,10 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
         SpeechTokenBoundsConfig sb_cfg;
         if (SpeechTokenBoundsConfig::ParseJson(
                 config_.fusion.speech_token_bounds, &sb_cfg)) {
-          auto tb =
+          auto tb = ScaleSpeechTokenBounds(
               ComputeSpeechTokenBounds(*s, sb_cfg, model_->GetMaxSeqLen(),
-                                       /*fallback_max_tokens_per_second=*/12);
+                                       /*fallback_max_tokens_per_second=*/12),
+              fraction);
           results = beam->DecodeWithBounds(
               std::move(cross_kv.first), std::move(cross_kv.second), prompt_ids,
               eos, tb.max_tokens, tb.min_tokens);

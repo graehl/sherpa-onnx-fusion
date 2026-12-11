@@ -68,6 +68,14 @@ SpeechTokenBounds ComputeSpeechTokenBounds(
     const OfflineStream &stream, const SpeechTokenBoundsConfig &config,
     int32_t model_max_ctx, int32_t fallback_max_tokens_per_second = 0);
 
+// The bounds for a piece of the stream that holds `fraction` of its frames,
+// taking the speech to be spread evenly: a recording cut into pieces that
+// are searched one at a time (EncoderOutputBatch::Pieces) must not ask of
+// each piece the tokens of all of it. `fraction` >= 1 returns the bounds
+// unchanged.
+SpeechTokenBounds ScaleSpeechTokenBounds(SpeechTokenBounds bounds,
+                                         double fraction);
+
 }  // namespace sherpa_onnx
 
 #endif  // SHERPA_ONNX_CSRC_SPEECH_TOKEN_BOUNDS_H_

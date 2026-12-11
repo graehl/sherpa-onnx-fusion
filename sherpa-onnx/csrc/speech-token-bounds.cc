@@ -269,4 +269,18 @@ SpeechTokenBounds ComputeSpeechTokenBounds(
   return bounds;
 }
 
+SpeechTokenBounds ScaleSpeechTokenBounds(SpeechTokenBounds bounds,
+                                         double fraction) {
+  if (fraction >= 1) return bounds;
+  fraction = std::max(fraction, 0.0);
+  if (bounds.max_tokens > 0) {
+    bounds.max_tokens = std::max<int32_t>(
+        1, static_cast<int32_t>(std::ceil(bounds.max_tokens * fraction)));
+  }
+  bounds.min_tokens =
+      static_cast<int32_t>(std::floor(bounds.min_tokens * fraction));
+  bounds.speech_seconds = static_cast<float>(bounds.speech_seconds * fraction);
+  return bounds;
+}
+
 }  // namespace sherpa_onnx

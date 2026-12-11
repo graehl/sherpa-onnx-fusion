@@ -31,6 +31,9 @@ struct Segment {
   int32_t start;   // first feature frame in the utterance
   std::vector<float> features;
   int32_t num_frames;
+  // For a piece, the utterance's feature frame it ends at; num_frames can
+  // count frames added after it.
+  int32_t end = 0;
 };
 
 // Per feature frame, the sum of its (log filterbank) features: low means
@@ -193,7 +196,9 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     std::vector<float> f = todo[i]->GetFrames();
     int32_t audio_frames = f.size() / feat_dim;
     int32_t num_frames = audio_frames;
-    if (adapter_.input_extent) {
+    const bool pieces = adapter_.search_per_window && Windowed() &&
+                        audio_frames > schedule_.window;
+    if (adapter_.input_extent && !pieces) {
       std::tie(audio_frames, num_frames) = adapter_.input_extent(audio_frames);
       f.resize(static_cast<size_t>(audio_frames) * feat_dim);
       f.resize(static_cast<size_t>(num_frames) * feat_dim,
@@ -248,10 +253,15 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
               i, begin,
               std::vector<float>(
                   from, from + static_cast<size_t>(end - begin) * feat_dim),
-              end - begin};
+              end - begin, end};
           const int32_t speech = std::min(end, audio_frames) - begin;
           if (!per_utterance && speech > 0) {
             Normalize(s.features.data(), speech, feat_dim);
+          }
+          if (adapter_.piece_tail) {
+            s.num_frames += adapter_.piece_tail(s.num_frames);
+            s.features.resize(static_cast<size_t>(s.num_frames) * feat_dim,
+                              adapter_.padding_value);
           }
           if (adapter_.continue_short_input &&
               s.num_frames < adapter_.fixed_input_frames) {
@@ -401,8 +411,9 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
     if (adapter_.search_per_window) {
       // The pieces' outputs one after another, with where each ends.
       std::vector<float> values;
-      std::vector<int32_t> piece_ends;
+      std::vector<int32_t> piece_ends, piece_input_ends;
       for (size_t k = first; k != end; ++k) {
+        piece_input_ends.push_back(segments[k].end);
         const EncoderOutputBatch &out = *outputs[where[k].first];
         const float *rows = out.Row(where[k].second);
         const int32_t frames = out.Frames(where[k].second);
@@ -413,7 +424,8 @@ void OfflineStreamEncoder::Encode(OfflineStream **ss, int32_t n) const {
       const int32_t joined = piece_ends.back();
       stream->SetEncoderOutput(
           std::make_shared<EncoderOutputBatch>(std::move(values), joined, dim,
-                                               std::move(piece_ends)),
+                                               std::move(piece_ends),
+                                               std::move(piece_input_ends)),
           0);
       first = end;
       continue;
