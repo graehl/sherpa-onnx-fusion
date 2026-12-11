@@ -55,8 +55,8 @@ set(sources
   offline-cohere-transcribe-greedy-search-decoder.cc
   offline-cohere-transcribe-model-config.cc
   offline-cohere-transcribe-model.cc
-  offline-ctc-fst-decoder-config.cc
   offline-cross-attention-rows.cc
+  offline-ctc-fst-decoder-config.cc
   offline-ctc-fst-decoder.cc
   offline-ctc-greedy-search-decoder.cc
   offline-ctc-prefix-beam-search-decoder.cc
@@ -74,6 +74,7 @@ set(sources
   offline-medasr-ctc-model-config.cc
   offline-medasr-ctc-model.cc
   offline-model-config.cc
+  offline-moonshine-encoder.cc
   offline-moonshine-greedy-search-decoder.cc
   offline-moonshine-model-config.cc
   offline-moonshine-model-v2.cc

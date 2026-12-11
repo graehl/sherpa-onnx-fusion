@@ -15,6 +15,7 @@
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-model-config.h"
 #include "sherpa-onnx/csrc/offline-moonshine-decoder.h"
+#include "sherpa-onnx/csrc/offline-moonshine-encoder.h"
 #include "sherpa-onnx/csrc/offline-moonshine-model-v2.h"
 #include "sherpa-onnx/csrc/offline-moonshine-v2-greedy-search-decoder.h"
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
@@ -85,6 +86,12 @@ class OfflineRecognizerMoonshineV2Impl : public OfflineRecognizerImpl {
           config_.decoding_method.c_str());
       SHERPA_ONNX_EXIT(-1);
     }
+
+    encoder_ = MakeMoonshineStreamEncoder(
+        [this](Ort::Value samples) {
+          return model_->ForwardEncoder(std::move(samples));
+        },
+        model_->Allocator(), config_.model_config.encoder);
   }
 
   std::unique_ptr<OfflineStream> CreateStream() const override {
@@ -92,7 +99,16 @@ class OfflineRecognizerMoonshineV2Impl : public OfflineRecognizerImpl {
     return std::make_unique<OfflineStream>(tag);
   }
 
+  bool HonorsEncoderOptions() const override { return true; }
+
+  void EncodeStreams(OfflineStream **ss, int32_t n) const override {
+    encoder_->Encode(ss, n);
+  }
+
   void DecodeStreams(OfflineStream **ss, int32_t n) const override {
+    if (encoder_->Active() || AnyHasEncoderOutput(ss, n)) {
+      EncodeStreams(ss, n);
+    }
     // batch decoding is not implemented yet
     for (int32_t i = 0; i != n; ++i) {
       DecodeStream(ss[i]);
@@ -119,16 +135,31 @@ class OfflineRecognizerMoonshineV2Impl : public OfflineRecognizerImpl {
     }
 
     try {
-      std::array<int64_t, 2> shape{1, static_cast<int64_t>(audio.size())};
+      OfflineMoonshineDecoderResult result;
+      if (s->HasEncoderOutput()) {
+        // The pieces of a long utterance are searched one at a time and
+        // their tokens joined; an utterance encoded whole is one piece.
+        int32_t item = 0;
+        auto batch = s->TakeEncoderOutput(&item);
+        for (const auto &piece : batch->Pieces(item)) {
+          if (piece.first == piece.second) continue;
+          auto results = decoder_->Decode(MoonshineEncoderStates(
+              model_->Allocator(), *batch, item, piece.first, piece.second));
+          result.tokens.insert(result.tokens.end(), results[0].tokens.begin(),
+                               results[0].tokens.end());
+        }
+      } else {
+        std::array<int64_t, 2> shape{1, static_cast<int64_t>(audio.size())};
 
-      Ort::Value audio_tensor = Ort::Value::CreateTensor(
-          memory_info, audio.data(), audio.size(), shape.data(), shape.size());
+        Ort::Value audio_tensor =
+            Ort::Value::CreateTensor(memory_info, audio.data(), audio.size(),
+                                     shape.data(), shape.size());
 
-      Ort::Value encoder_out = model_->ForwardEncoder(std::move(audio_tensor));
+        result = std::move(decoder_->Decode(
+            model_->ForwardEncoder(std::move(audio_tensor)))[0]);
+      }
 
-      auto results = decoder_->Decode(std::move(encoder_out));
-
-      auto r = Convert(results[0], symbol_table_);
+      auto r = Convert(result, symbol_table_);
       r.text = ApplyInverseTextNormalization(std::move(r.text));
       r.text = ApplyHomophoneReplacer(std::move(r.text));
       s->SetResult(r);
@@ -146,6 +177,7 @@ class OfflineRecognizerMoonshineV2Impl : public OfflineRecognizerImpl {
   SymbolTable symbol_table_;
   std::unique_ptr<OfflineMoonshineModelV2> model_;
   std::unique_ptr<OfflineMoonshineDecoder> decoder_;
+  std::unique_ptr<OfflineStreamEncoder> encoder_;
 };
 
 }  // namespace sherpa_onnx
