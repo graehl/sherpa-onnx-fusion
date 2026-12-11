@@ -248,6 +248,8 @@ class OfflineRecognizerCtcImpl : public OfflineRecognizerImpl {
     }
   }
 
+  bool HonorsEncoderOptions() const override { return true; }
+
   void EncodeStreams(OfflineStream **ss, int32_t n) const override {
     if (encoder_) {
       encoder_->Encode(ss, n);

@@ -7,6 +7,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #if __ANDROID_API__ >= 9
@@ -25,6 +26,33 @@
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
+
+namespace {
+
+// --encoder.* options must never be silently ignored: a family that does
+// not encode through OfflineStreamEncoder fails at load when one is set.
+void RejectUnhonoredEncoderOptions(const OfflineRecognizerImpl &impl,
+                                   const OfflineRecognizerConfig &config) {
+  if (!config.model_config.encoder.Active() || impl.HonorsEncoderOptions()) {
+    return;
+  }
+  // The implementation class names the family, e.g.
+  // OfflineRecognizerParaformerImpl.
+  std::string family = typeid(impl).name();
+  auto begin = family.find("OfflineRecognizer");
+  auto end = family.find("Impl", begin);
+  if (begin != std::string::npos && end != std::string::npos) {
+    family = family.substr(begin, end + 4 - begin);
+  }
+  SHERPA_ONNX_LOGE(
+      "%s does not support --encoder.window.seconds, --encoder.lengths or "
+      "--encoder.pad-to: its encoder is not wired to windowed or fixed-length "
+      "encoding (topics/chunked-encoding.md). Unset them for this model.",
+      family.c_str());
+  SHERPA_ONNX_EXIT(-1);
+}
+
+}  // namespace
 
 void OfflineRecognizerConfig::Register(ParseOptions *po) {
   feat_config.Register(po);
@@ -270,6 +298,7 @@ OfflineRecognizer::OfflineRecognizer(Manager *mgr,
         "Failed to create an OfflineRecognizer from the given config and "
         "resource manager");
   }
+  RejectUnhonoredEncoderOptions(*impl_, config);
   if (!config.presentation.config_path.empty()) {
     presentation_ = std::make_unique<OfflinePresentation>(config.presentation);
   }
@@ -277,6 +306,7 @@ OfflineRecognizer::OfflineRecognizer(Manager *mgr,
 
 OfflineRecognizer::OfflineRecognizer(const OfflineRecognizerConfig &config)
     : impl_(OfflineRecognizerImpl::Create(config)) {
+  if (impl_) RejectUnhonoredEncoderOptions(*impl_, config);
   if (!config.presentation.config_path.empty()) {
     presentation_ = std::make_unique<OfflinePresentation>(config.presentation);
   }

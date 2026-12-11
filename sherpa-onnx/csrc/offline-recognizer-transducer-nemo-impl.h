@@ -182,6 +182,8 @@ class OfflineRecognizerTransducerNeMoImpl : public OfflineRecognizerImpl {
                                            hotwords_graph_);
   }
 
+  bool HonorsEncoderOptions() const override { return true; }
+
   void EncodeStreams(OfflineStream **ss, int32_t n) const override {
     encoder_->Encode(ss, n);
   }

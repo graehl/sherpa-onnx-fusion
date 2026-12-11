@@ -47,6 +47,12 @@ class OfflineRecognizerImpl {
   // the two; see OfflineRecognizer::EncodeStreams.
   virtual void EncodeStreams(OfflineStream ** /*ss*/, int32_t /*n*/) const {}
 
+  // Whether this implementation encodes through OfflineStreamEncoder with
+  // config.model_config.encoder, so that --encoder.* options take effect.
+  // OfflineRecognizer rejects those options at load for one that does not
+  // (topics/chunked-encoding.md); a family opts in by overriding this.
+  virtual bool HonorsEncoderOptions() const { return false; }
+
   virtual void SetConfig(const OfflineRecognizerConfig &config);
 
   virtual OfflineRecognizerConfig GetConfig() const = 0;
