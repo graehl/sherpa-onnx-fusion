@@ -95,13 +95,22 @@ Options, mirroring `SplitConfig` in the script:
 | `--segment.ceiling-seconds` | longest piece the model decodes safely; a piece may run past `max-seconds` to a pause before it. 0: `max-seconds` |
 | `--segment.forced-cut` | past the ceiling with no pause: `quietest` (cut at the quietest frame of the bracket) or `none` (leave the remainder whole) |
 
-Pause detection uses the filterbank energy the stream already computes,
-on the encoder window's existing loudness values, so the two regimes agree
-on where audio is quiet. Pieces of all utterances in a call batch together
-like utterances.
+Where the pauses come from (graehl, 2026-12-11): spans supplied with the
+stream, else a voice-activity model named in the recognizer's
+configuration, else energy-based silence regions with no model, the
+default. The options above place cuts within whatever silence is known.
+[Silence-split recognition](silence-split-recognition.md) has the
+sources, the span interface, the join, how pieces compose with windows,
+batches, fusion and fixed-length graphs, and carrying LM state across a
+brief pause. The energy source reads sample level
+(`OfflineStream::FrameRmsDbfs`, kept for every stream), not filterbank
+energy as first written here, so one detector serves filterbank and
+waveform models ([raw-sample pause splits](raw-sample-pause-splits.md)).
+Pieces of all utterances in a call batch together like utterances.
 
 New files (`offline-pause-segmenter.{h,cc}`) hold the plan and the join;
-the recognizer change is one dispatch in `DecodeStreams`.
+the change sits in `OfflineRecognizer`, above the per-family
+implementations.
 
 ### 2. Pause-anchored windows
 
@@ -214,14 +223,17 @@ Audit, to complete before a family's windows are called supported:
 
 ## Unresolved
 
-- Whether pause pieces belong in the recognizer (`--segment.*`, every
-  binding eventually) or only in `sherpa-onnx-offline-parallel`. The
-  recognizer is where a phone app needs it.
-- Pause detection by energy alone fails in steady noise and music. A
-  voice-activity model as the pause source is possible, at its cost.
+- Pause pieces belong in the recognizer (graehl, 2026-12-11: inside the
+  runtime, chosen by its configuration, for any family), not only in
+  `sherpa-onnx-offline-parallel`. Not started: implement it as
+  [silence-split recognition](silence-split-recognition.md) describes
+  when it is needed.
+- Pause detection by energy alone fails in steady noise and music; a
+  voice-activity model is the optional upgrade and supplied spans
+  override both. See that sketch for the sources and what is open.
 - Piece-joined text loses casing and punctuation context at each cut for
-  models that write them; whether to pass the previous piece's text as a
-  decoder prompt where the family supports one.
+  models that write them, and an external LM restarts at each cut; that
+  sketch's § Carrying language-model state covers both.
 - How 2 and 3 interact: with a seam already at a pause, the switch point
   matters less.
 - Order of work. Proposed: 5 (diagnostics) and 1 first, since they make the

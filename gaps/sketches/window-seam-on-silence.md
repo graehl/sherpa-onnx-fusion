@@ -33,3 +33,18 @@ seam is the place to put on silence.
 
 Whether loudness per input unit is fine-grained enough to find a seam inside a
 1 to 3 s overlap, and what to do when the overlap has no quiet frame.
+
+Where the quiet stretches come from is the same question as for cutting a
+recording into pieces, and has the same answer (graehl, 2026-12-11;
+[silence-split recognition](silence-split-recognition.md) § Where the cut
+points come from): silence spans supplied with the stream if any, else a
+configured voice-activity model if any, else the default energy-based
+silence regions, which need no model. Seam placement reads the same spans
+as cut placement, so windows and pieces agree about where the recording is
+quiet; the per-unit loudness it has today is the energy source at finer
+grain.
+
+Seams read the spans unpadded. The lead and trail context of the
+voice-activity configuration belongs only to independently recognized
+pieces, where it trims each piece's ends; stitched windows drop no audio
+and have no such step.
