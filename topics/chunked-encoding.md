@@ -10,14 +10,23 @@ Topic: `chunked-encoding`
 
 ## Scope and status
 
-Built for every offline model family the fork's search runs on: the CTC
-models (zipformer, NeMo, WeNet, w2v-BERT, Dolphin, MedASR, FireRed,
-TeleSpeech, TDNN), the zipformer transducer, and NeMo RNN-T and TDT. Not
-for an omnilingual CTC model, whose input is raw samples (the option is
-an error there). ONNX Whisper also supports windows. Moonshine, Canary
-and the other attention encoder-decoder families still encode whole
-utterances. A LiteRT `.tflite` model windows itself with the same scheduler
-and blend (see [LiteRT](#litert-models)).
+Built for the CTC models (zipformer, NeMo, WeNet, w2v-BERT, Dolphin,
+MedASR, FireRed, TeleSpeech, TDNN), the zipformer transducer, NeMo RNN-T
+and TDT, ONNX Whisper, Canary and the omnilingual LLM model. Canary's
+encoder states are joined across windows like a transducer's and its
+decoder searches the joined utterance once. The omnilingual LLM model's
+input is the waveform; its windows are scheduled in samples, starting on
+a multiple of the front end's stride (320 samples), and are joined on the
+20 ms output grid like any other.
+
+Not hooked up yet: the omnilingual CTC model (the option is an error
+when it loads; the waveform input is no obstacle, as the LLM model's
+windows show, only its encoder is not yet run through the shared window
+encoder), Cohere Transcribe, Moonshine, and the other attention
+encoder-decoder and single-pass families (FireRed AED, Qwen3-ASR,
+Fun-ASR-Nano, Paraformer, SenseVoice), which still encode whole
+utterances. A LiteRT `.tflite` model windows itself with the same
+scheduler and blend (see [LiteRT](#litert-models)).
 
 The generic encoder (the shared path for the models other than LiteRT)
 is off by default: with no `--encoder.*` option set, every utterance
