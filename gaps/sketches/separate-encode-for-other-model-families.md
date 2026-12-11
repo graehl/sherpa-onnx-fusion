@@ -30,12 +30,13 @@ transducers, with and without windows. Cost per utterance: the encoder
 output is copied twice more, out of the batch and back into one. The GPU
 timing in Closure is still owed.
 
-**Encoder-decoder models with attention (Whisper, Moonshine, Canary,
-FireRed, Cohere): possible, less natural.** They run one utterance at a
-time, and what the encoder leaves is a set of cross-attention tensors, not
-one frames-by-features array, so the stream would have to hold model
-tensors. Their second half is a neural decoder, not a CPU search, so the
-case for different thread counts is weaker.
+**Encoder-decoder models with attention: built for Whisper, Canary,
+Cohere Transcribe, Moonshine and the omnilingual LLM model** (FireRed AED
+is not). They search one utterance at a time. Where the encoder leaves
+cross-attention tensors (Whisper, Cohere), the stream holds them packed
+as one frames-by-features array (`offline-cross-attention-rows`). Their
+second half is a neural decoder, not a CPU search, so the case for
+different thread counts is weaker.
 
 **Single-pass models (Paraformer, SenseVoice and similar):** there is no
 second step worth separating.

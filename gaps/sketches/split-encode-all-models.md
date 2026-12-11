@@ -27,31 +27,28 @@ every offline recognizer should support splitting encoding from decoding via
 - **Whisper** (`OfflineWhisperEncoder` + `OfflineWhisperLiteRtEncoder`)
 - **Canary** (`OfflineRecognizerCanaryImpl::EncodeStreams` +
   `OfflineFixedLiteRtEncoder`)
-- **OmniASR-LLM v2** (in progress: `OfflineStreamEncoder` +
-  `OfflineFixedLiteRtEncoder`)
+- **OmniASR-LLM v2** (`OfflineStreamEncoder` + `OfflineFixedLiteRtEncoder`)
+- **Cohere Transcribe** (2026-12-11; `offline-cohere-transcribe-encoder`,
+  host only, no LiteRT hook)
+- **Moonshine v1 & v2** (2026-12-11; `offline-moonshine-encoder`, no LiteRT
+  hook)
 
-### Remaining offline families (mechanical wiring)
-All of these have a cleanly separable encoder producing `(N, T', D)` or
-cross-attention tensors; wiring each is mechanical (~30–60 lines in
-`OfflineRecognizer*Impl` plus optional `OfflineFixedLiteRtEncoder` hook in
-`Offline*Model`):
+Canary, OmniASR-LLM, Cohere Transcribe and Moonshine split encode from
+search, but a long utterance is cut into pieces rather than stitched:
+their decoders cannot follow joined windows
+([chunked encoding](../../topics/chunked-encoding.md#pieces-for-attention-decoders)).
+Expect the same of the attention decoders below.
 
-1. **Cohere Transcribe** (`offline-recognizer-cohere-transcribe-impl.h`):
-   encoder produces `(cross_k, cross_v)` — same packing/stitching pattern as
-   `offline-whisper-encoder.cc`.
-2. **Moonshine v1 & v2** (`offline-recognizer-moonshine*-impl.h`):
-   encoder produces `(N, T', D)` hidden states — direct `OfflineStreamEncoder`
-   + `OfflineFixedLiteRtEncoder` fit (like Canary).
-3. **FireRedASR AED** (`offline-recognizer-fire-red-asr-impl.h`):
-   encoder produces `(N, T', D)` + mask — direct `OfflineStreamEncoder` +
-   `OfflineFixedLiteRtEncoder` fit.
-4. **Qwen3-ASR** (`offline-recognizer-qwen3-asr-impl.h`):
-   conv frontend + audio encoder produces `(N, T', D)` audio embeddings —
-   direct `OfflineStreamEncoder` + `OfflineFixedLiteRtEncoder` fit.
-5. **Fun-ASR-Nano** (`offline-recognizer-funasr-nano-impl.h`):
-   encoder adaptor produces `(N, T', D)` audio embeddings — direct
-   `OfflineStreamEncoder` + `OfflineFixedLiteRtEncoder` fit.
-6. **Paraformer / SenseVoice / Dolphin** (single-pass non-autoregressive):
+### Remaining offline families
+`--encoder.*` is an error at load for these until they are wired:
+
+1. **FireRedASR AED** (`offline-recognizer-fire-red-asr-impl.h`):
+   encoder produces `(N, T', D)` + mask.
+2. **Qwen3-ASR** (`offline-recognizer-qwen3-asr-impl.h`):
+   conv frontend + audio encoder produces `(N, T', D)` audio embeddings.
+3. **Fun-ASR-Nano** (`offline-recognizer-funasr-nano-impl.h`):
+   encoder adaptor produces `(N, T', D)` audio embeddings.
+4. **Paraformer / SenseVoice** (single-pass non-autoregressive):
    window stitching can still help long utterances (>30s) when the encoder has
    a bounded context or fixed `.tflite` length.
 

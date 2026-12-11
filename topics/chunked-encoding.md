@@ -2,31 +2,39 @@
 
 > An offline recognizer can encode an utterance longer than a set length
 > in overlapping windows, batched like utterances, and blend the windows'
-> outputs per output frame before one search over the whole utterance;
-> and it can pad every encoder input to one of a few lengths so that an
-> accelerator sees few distinct shapes.
+> outputs per output frame before one search over the whole utterance.
+> For a model whose attention decoder cannot follow joined windows, it
+> cuts the utterance into pieces at quiet audio instead and searches each
+> piece. It can also pad every encoder input to one of a few lengths so
+> that an accelerator sees few distinct shapes.
 
 Topic: `chunked-encoding`
 
 ## Scope and status
 
-Built for the CTC models (zipformer, NeMo, WeNet, w2v-BERT, Dolphin,
-MedASR, FireRed, TeleSpeech, TDNN), the zipformer transducer, NeMo RNN-T
-and TDT, ONNX Whisper, Canary and the omnilingual LLM model. Canary's
-encoder states are joined across windows like a transducer's and its
-decoder searches the joined utterance once. The omnilingual LLM model's
-input is the waveform; its windows are scheduled in samples, starting on
-a multiple of the front end's stride (320 samples), and are joined on the
-20 ms output grid like any other.
+`--encoder.window.seconds` takes effect for every offline family the
+fork's search runs on, and for Moonshine. What it does depends on the
+decoder:
 
-Not hooked up yet: the omnilingual CTC model (the option is an error
-when it loads; the waveform input is no obstacle, as the LLM model's
-windows show, only its encoder is not yet run through the shared window
-encoder), Cohere Transcribe, Moonshine, and the other attention
-encoder-decoder and single-pass families (FireRed AED, Qwen3-ASR,
-Fun-ASR-Nano, Paraformer, SenseVoice), which still encode whole
-utterances. A LiteRT `.tflite` model windows itself with the same
-scheduler and blend (see [LiteRT](#litert-models)).
+| family | with `--encoder.window.seconds` | weights | notes |
+|---|---|---|---|
+| CTC: zipformer, NeMo, WeNet, w2v-BERT, Dolphin, MedASR, FireRed CTC, TeleSpeech, TDNN | overlapping windows, scores blended, one search | `center`, `cut`; `blend=log\|prob` | |
+| omnilingual CTC | the same, windows scheduled in samples | `center`, `cut` | waveform input; window starts are multiples of the front end's 320-sample stride |
+| zipformer transducer, NeMo RNN-T and TDT | overlapping windows, encoder states blended, one search | `center`, `cut` | |
+| ONNX Whisper | overlapping windows, cross-attention keys and values joined, one search | `center`, `cut` | needs the `position_offset` encoder; loses text on recordings of several windows, see [Whisper](#whisper) |
+| Canary | pieces cut at quiet audio, one search per piece | `cut` only | see [pieces](#pieces-for-attention-decoders) |
+| Cohere Transcribe | pieces, one search per piece | `cut` only | host only: an error with `--provider=cuda` |
+| omnilingual LLM | pieces, one search per piece | `cut` only | waveform input |
+| Moonshine (both generations) | pieces, one search per piece | `cut` only | waveform input; upstream's greedy search |
+| LiteRT `.tflite` w2v-BERT CTC | windows itself with the same scheduler and blend | `center`, `cut` | see [LiteRT](#litert-models) |
+
+Every other family (FireRed AED, Qwen3-ASR, Fun-ASR-Nano, Paraformer,
+SenseVoice, and the QNN, RKNN, Ascend and similar accelerator
+recognizers) does not run its encoder through the shared stream encoder.
+There any `--encoder.*` option is an error when the model loads, naming
+the recognizer, so an option is never silently ignored. Nothing about
+those models prevents windows or pieces; they are not wired
+([split encode for all models](../gaps/sketches/split-encode-all-models.md)).
 
 The generic encoder (the shared path for the models other than LiteRT)
 is off by default: with no `--encoder.*` option set, every utterance
@@ -74,6 +82,61 @@ the Whisper sinusoid beyond that table. Each encoder call still sees
 only its own audio window. The decoder retains its text context limit,
 and segment timestamp tokens cover only the first 30 seconds.
 
+## Pieces for attention decoders
+
+Canary, Cohere Transcribe, Moonshine and the omnilingual LLM model
+cannot use joined windows. Their decoders find their place in the audio
+from what the encoder leaves in its states, and that is relative to the
+start and end of the encoder call. Measured on 47 to 86 s recordings
+(2026-12-11, § Evidence): one search over joined windows reads the first
+window and then skips to the end of the recording, dropping everything
+between; and a search over the part of one window that a cut join keeps
+does not find its end and repeats text. Whisper escapes this only
+because its encoder takes each window's absolute position.
+
+So for these families `--encoder.window.seconds` gives pieces:
+
+- The window schedule is computed as for any model (`seconds`,
+  `overlap`, `slack`). Then the recording is cut once in each overlap of
+  neighbouring windows, at the middle of its quietest 0.2 s (lowest mean
+  filterbank energy, or sample energy for a waveform model), on the
+  model's output grid. With no quieter stretch the cut is the middle of
+  the overlap. A piece is never longer than `seconds`; `overlap` is the
+  least width of the stretch in which each cut is looked for.
+- Each piece is encoded as an utterance of its own: normalized as one
+  (`normalize=utterance` still normalizes over the recording first), and
+  for a fixed-length encoder continued with the recording's quiet frames
+  like a short utterance. No audio is encoded twice.
+- The decoder searches each piece separately, with its fusion scorers,
+  and the pieces' tokens are concatenated before the text is made.
+
+`--encoder.window.weight` must be `cut`: the default `center` is an
+error when the model loads, because nothing is blended. The
+`center-power`, `context-frames`, `context-fraction` and `blend` options
+do not apply.
+
+What it costs: a piece's first and last words have no acoustic context
+across the cut, a cut in a recording with no pause in the overlap splits
+a word, and an external language model starts each piece from its start
+state. A piece that is silent in a recording that is not silent is still
+searched. Cutting at silences supplied by the caller or found by a
+detector, and carrying language-model state across a cut, are sketched in
+[silence-split recognition](../gaps/sketches/silence-split-recognition.md).
+
+**Known defect (2026-12-11).** With the int8 Turbo export and its
+`position_offset` encoder, the one search over joined windows did not
+get through a recording of several windows: on a 74 s English recording
+of ten utterances it returned 8 to 32 of 161 words at 10 and 20 s
+windows, `cut` or `center` (stopping after the first utterance, or
+repeating one), and on a 51 s Russian recording of one sentence six
+times it returned the sentence once. A clip shorter than the window is
+unaffected. The earlier Korean Turbo check skipped speech the same way.
+Absolute positions on the encoder input are therefore not enough for
+this decoder, and Whisper probably needs
+[pieces](#pieces-for-attention-decoders) like the other attention
+decoders; that change is not made, because it replaces this section's
+design.
+
 ## What it is for
 
 - **Memory and time on long audio.** These encoders attend over the whole
@@ -94,10 +157,10 @@ they have a trained chunk-and-cache protocol and do not use this.
 | option | default | meaning |
 |---|---|---|
 | `--encoder.window.seconds` | 0 | window length; 0 encodes every utterance whole |
-| `--encoder.window.overlap` | 3 | overlap used to space windows before grid alignment and slack adjustment, seconds |
+| `--encoder.window.overlap` | 3 | overlap used to space windows before grid alignment and slack adjustment, seconds; for a family that takes pieces, the least width of the stretch in which each cut is looked for |
 | `--encoder.window.slack` | 1 | how far an interior window may move to put its edges in quiet audio; 0 keeps windows evenly spaced |
 | `--encoder.window.normalize` | `window` | `window` or `utterance`: the frames over which a feature normalization that uses its input's statistics is computed |
-| `--encoder.window.weight` | `center` | `center` averages the windows covering a frame, each weighted by 1 + the frame's distance from that window's nearer edge; `cut` takes the frame from the window in which it is farthest from an edge |
+| `--encoder.window.weight` | `center` | `center` averages the windows covering a frame, each weighted by 1 + the frame's distance from that window's nearer edge; `cut` takes the frame from the window in which it is farthest from an edge. A family that takes pieces accepts only `cut`, which there cuts the audio before it is encoded |
 | `--encoder.window.center-power` | 1 | exponent of the center weight: 0 gives exactly uniform averaging, 0.5 flatter weights, 1 linear weights, 2 sharper weights; finite and nonnegative |
 | `--encoder.window.context-frames` | 0 | zero-weight output frames per interior window edge; context only, still encoded. Placement keeps neighbours overlapping by at least both windows' context frames plus the front end's four-frame edge loss, adding windows when it must |
 | `--encoder.window.context-fraction` | 0 | zero-weight fraction per interior edge of each window's valid output frames, rounded down; at least 0 and less than 0.5 |
@@ -228,7 +291,9 @@ family above the model threads only encode and the search threads only
 search, with windows or without; transcripts are the same either way.
 `DecodeStreams` alone also works: it encodes what is not yet encoded,
 and with no `--encoder.*` option set and nothing encoded ahead it takes
-upstream's own path (`OfflineStreamEncoder::Active`).
+upstream's own path (`OfflineStreamEncoder::Active`). Canary, Cohere
+Transcribe, Moonshine and the omnilingual LLM model have the encode step
+too; their search is one utterance at a time.
 
 ## For developers
 
@@ -251,6 +316,28 @@ value, whether it takes a batch, and whether its output is scores or
 hidden states. The CTC, zipformer-transducer and NeMo-transducer
 recognizers each build one in a few lines (`InitEncoder`); a new family
 with a separable encoder needs the same and nothing else here.
+
+A recognizer that encodes this way overrides
+`OfflineRecognizerImpl::HonorsEncoderOptions`; `OfflineRecognizer`
+rejects `--encoder.*` at load for one that does not.
+
+A waveform model sets `fixed_feat_dim = 1`: its stream's frames are
+samples, the frame shift given to `OfflineStreamEncoder` is one sample,
+and the subsampling factor is the front end's stride in samples
+(omnilingual CTC and LLM 320, Moonshine 384). Quiet audio is then taken
+from the mean square of each output frame's samples, not from a feature
+sum.
+
+A family whose decoder needs pieces sets `search_per_window`. The
+stream's `EncoderOutputBatch` then holds the pieces' outputs one after
+another and `Pieces(item)` gives their frame ranges; the recognizer
+loops over them, searching each and concatenating tokens. An output
+that was not cut is one piece, so the loop is the only path.
+
+An encoder that emits each decoder layer's cross-attention keys and
+values (Whisper, Cohere Transcribe) keeps them on the stream as rows
+through `offline-cross-attention-rows.{h,cc}`
+(`PackCrossAttentionRows`, `UnpackCrossAttentionRows`).
 
 Normalization is the adapter's `normalize`: a CTC model's
 `NormalizeFeatures`. NeMo's `per_feature` is otherwise done by the
@@ -303,6 +390,62 @@ w2v-BERT CTC model and the same three files, the binary before the
 shared facility and the one after gave byte-identical results by
 default and with `--litert-window=10:3:1`, and
 `--encoder.window.seconds=10` gave the same bytes as that alias.
+
+### Every family on one long recording (2026-12-11)
+
+A check that nothing is dropped or doubled, not a quality comparison:
+one recording per row, greedy search unless noted, int8 ONNX on CPU.
+The English recording is ten consecutive LibriSpeech test-other
+utterances joined with 0.6 s of digital silence (73.7 s, 161 reference
+words); the others are one 7 to 14 s sample joined to itself six times
+the same way, scored against six times the model's transcript of the
+sample. Word edits, after lowercasing and removing punctuation:
+
+| model | recording | words | whole | 20 s `cut` | 20 s `center` | 10 s `cut` | 10 s `center` |
+|---|---|---:|---:|---:|---:|---:|---:|
+| omnilingual CTC 1B (Hindi) | 57.7 s | 144 | 24 | 25 | 21 | 17 | 18 |
+| the same, character LM fused, beam 8 | 57.7 s | 138 | 0 | 2 | 3 | 2 | 0 |
+| w2v-BERT CTC (Albanian) | 46.8 s | 78 | 42 | 33 | 32 | 17 | 18 |
+| Parakeet TDT | English, 73.7 s | 161 | 2 | 2 | 2 | 2 | 2 |
+| Parakeet TDT | Russian, 50.5 s | 102 | – | 0 | 0 | 0 | 0 |
+| Canary 1B v2 | English | 161 | 38 | 0 | error | 1 | error |
+| Canary 1B v2 | Bulgarian, 86.2 s | 204 | 108 | 19 | error | 8 | error |
+| Cohere Transcribe nano | English | 161 | 26 | 3 | error | 3 | error |
+| the same, beam 4 | English | 161 | 26 | 3 | error | 3 | error |
+| Cohere Transcribe nano | Greek, 69.2 s | 120 | 60 | 18 | error | 2 | error |
+| omnilingual LLM 1B | English | 161 | – | 0 | error | – | error |
+| Moonshine tiny | English | 161 | 92 | 11 | error | 15 | error |
+| Moonshine tiny, second generation | English | 161 | 456 | 13 | error | 19 | error |
+| Whisper Turbo, `position_offset` encoder | English | 161 | – | 129 | 129 | 153 | 137 |
+
+Overlap 3 s, slack 1 s; a dash is an arm not run (the omnilingual LLM
+model returned nothing for the whole recording). "error" is the load-time refusal of a weight
+other than `cut`. Whole-recording decoding of the attention models
+drops or invents text at these lengths, which is why their pieces score
+better than whole; it is not a claim about short clips. The CTC rows'
+errors are the models' own on audio joined this way: the whole
+recording scores no better.
+
+Before pieces, the same binary's single search over joined 20 s `cut`
+windows gave 114 edits for Cohere (47 words returned), 117 for Canary,
+138 for the omnilingual LLM model and 116 for Moonshine tiny: the first window's text, then the recording's last words.
+Searching the kept part of each window separately instead repeated
+text without end.
+
+The Greek and Bulgarian rows at 20 s show the cost of a cut with no
+pause to fall in: the 3 s overlap missed the 0.6 s silences, the cut
+fell inside a sentence, and the decoder dropped the fragment before it.
+With `--encoder.window.overlap=8` the same recordings gave 0 edits
+(Cohere, Greek), 5 (Canary, Bulgarian; 3 with its token LM fused at
+beam 3) and 2 (Cohere, English). For these families a wide overlap is
+the setting to start from.
+
+On each family's short sample, the binary before these changes and the
+one after gave identical output with no `--encoder.*` option (16 model
+and clip pairs), and 20 s windows gave the same output as none.
+`sherpa-onnx-offline-parallel --decode-threads=2` gave the Cohere
+transcripts of the Greek recording and sample with pieces encoded ahead
+of the search.
 
 ### English long-talk window comparison
 
@@ -447,7 +590,24 @@ bf16, because weights were dequantized on each call.
 
 ## Not done
 
+- Whisper on recordings of several windows (§ Whisper, known defect):
+  move it to pieces, with the EOT tail per piece and no position offset,
+  or find what its decoder still lacks.
+
 - Broader long-recording WER coverage, including untouched meetings and
-  more model families; the eight-talk comparison above is exploratory.
+  more model families; the eight-talk comparison above is exploratory,
+  and the pieces of § Pieces for attention decoders have been read on
+  single recordings, not scored on a test set.
+- Cohere Transcribe pieces with `--provider=cuda`: the encoder's outputs
+  stay on the device there and the piece join is on the host.
+- Pieces on a fixed-length LiteRT encoder (Canary and the omnilingual
+  LLM model on a Tensor TPU) have not been run on a device since they
+  replaced joined windows; each piece is continued to the graph's length
+  like a short utterance.
+- Windows or pieces for the families listed as not wired in § Scope.
+- Cuts at silences from the caller or a detector, pieces for the
+  families that blend, and a blend's seam on silence:
+  [silence-split recognition](../gaps/sketches/silence-split-recognition.md),
+  [seam on silence](../gaps/sketches/window-seam-on-silence.md).
 - Starting the search on finished windows before the whole utterance is
   encoded: [hybrid chunked streaming](../gaps/sketches/hybrid-chunked-streaming.md).
