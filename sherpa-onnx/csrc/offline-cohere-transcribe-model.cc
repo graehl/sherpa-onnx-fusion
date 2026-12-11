@@ -79,10 +79,11 @@ class OfflineCohereTranscribeModel::Impl {
     SHERPA_ONNX_EXIT(-1);
   }
 
-  std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features) {
+  std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features,
+                                                   bool host = false) {
     std::vector<Ort::Value> encoder_out;
 
-    if (use_cuda_iobinding_) {
+    if (use_cuda_iobinding_ && !host) {
       // Encoder outputs are n_layer_cross_k and n_layer_cross_v, which are used
       // multiple times in decoder steps. Keep them on GPU to avoid
       // device<->host copies.
@@ -116,6 +117,30 @@ class OfflineCohereTranscribeModel::Impl {
     return std::tuple<Ort::Value, Ort::Value, Ort::Value>{
         std::move(decoder_out[0]), std::move(decoder_out[1]),
         std::move(decoder_out[2])};
+  }
+
+  Ort::Value ToDecoderDevice(Ort::Value host) {
+#if ORT_API_VERSION >= 23
+    if (use_cuda_iobinding_) {
+      if (!cuda_allocator_) {
+        cuda_allocator_ =
+            std::make_unique<Ort::Allocator>(*decoder_sess_, *cuda_mem_info_);
+      }
+      auto shape = host.GetTensorTypeAndShapeInfo().GetShape();
+      auto device = Ort::Value::CreateTensor<float>(*cuda_allocator_,
+                                                    shape.data(), shape.size());
+      const OrtValue *src[] = {host};
+      OrtValue *dst[] = {device};
+      auto status = Ort::GetApi().CopyTensors(env_, src, dst, nullptr, 1);
+      if (!status) return device;
+      // Older CUDA EP implementations can lack an environment transfer.
+      // BindInput also accepts the host value and transfers it during Run.
+      if (Ort::GetApi().GetErrorCode(status) != ORT_NOT_IMPLEMENTED)
+        Ort::ThrowOnError(status);
+      Ort::GetApi().ReleaseStatus(status);
+    }
+#endif
+    return host;
   }
 
   bool HasInternalLm() const {
@@ -359,6 +384,7 @@ class OfflineCohereTranscribeModel::Impl {
 
   Ort::MemoryInfo cpu_mem_info_;
   std::unique_ptr<Ort::MemoryInfo> cuda_mem_info_;
+  std::unique_ptr<Ort::Allocator> cuda_allocator_;
   bool use_cuda_iobinding_ = false;
   bool is_cpu_provider_ = false;
 
@@ -405,6 +431,16 @@ OfflineCohereTranscribeModel::~OfflineCohereTranscribeModel() = default;
 std::pair<Ort::Value, Ort::Value> OfflineCohereTranscribeModel::ForwardEncoder(
     Ort::Value features) const {
   return impl_->ForwardEncoder(std::move(features));
+}
+
+std::pair<Ort::Value, Ort::Value>
+OfflineCohereTranscribeModel::ForwardEncoderOnHost(Ort::Value features) const {
+  return impl_->ForwardEncoder(std::move(features), true);
+}
+
+Ort::Value OfflineCohereTranscribeModel::ToDecoderDevice(
+    Ort::Value host) const {
+  return impl_->ToDecoderDevice(std::move(host));
 }
 
 std::tuple<Ort::Value, Ort::Value, Ort::Value>

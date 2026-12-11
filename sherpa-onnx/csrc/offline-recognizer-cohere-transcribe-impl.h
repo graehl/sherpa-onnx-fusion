@@ -17,6 +17,7 @@
 #include "sherpa-onnx/csrc/math.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-beam-search.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-decoder.h"
+#include "sherpa-onnx/csrc/offline-cohere-transcribe-encoder.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-greedy-search-decoder.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-model.h"
 #include "sherpa-onnx/csrc/offline-model-config.h"
@@ -24,6 +25,7 @@
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/speech-token-bounds.h"
 #include "sherpa-onnx/csrc/symbol-table.h"
+#include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
 
@@ -159,13 +161,34 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
     config_.feat_config.remove_dc_offset = false;
     config_.feat_config.window_type = "hann";
     config_.feat_config.is_librosa = true;
+
+    encoder_ = MakeCohereTranscribeStreamEncoder(
+        model_.get(), config_.model_config, &config_.feat_config);
   }
 
   std::unique_ptr<OfflineStream> CreateStream() const override {
     return std::make_unique<OfflineStream>(config_.feat_config);
   }
 
+  bool HonorsEncoderOptions() const override { return true; }
+
+  // Encodes ahead only on the host (see MakeCohereTranscribeStreamEncoder);
+  // a silent stream is never encoded, as in DecodeStream.
+  void EncodeStreams(OfflineStream **ss, int32_t n) const override {
+    if (Contains(config_.model_config.provider, "cuda")) return;
+    std::vector<OfflineStream *> todo;
+    for (int32_t i = 0; i != n; ++i) {
+      if (!ss[i]->HasEncoderOutput() && HasSignal(ss[i]->GetFrames())) {
+        todo.push_back(ss[i]);
+      }
+    }
+    encoder_->Encode(todo.data(), static_cast<int32_t>(todo.size()));
+  }
+
   void DecodeStreams(OfflineStream **ss, int32_t n) const override {
+    if (encoder_->Active() || AnyHasEncoderOutput(ss, n)) {
+      EncodeStreams(ss, n);
+    }
     // batch decoding is not implemented yet
     for (int32_t i = 0; i != n; ++i) {
       DecodeStream(ss[i]);
@@ -272,7 +295,7 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
     std::vector<float> f = s->GetFrames();
     int32_t num_frames = f.size() / feat_dim;
 
-    if (!CohereHasSignal(f.data(), static_cast<int32_t>(f.size()))) {
+    if (!HasSignal(f)) {
       // The whole clip is silence. Return an empty result before the
       // encoder/decoder run, so they cannot hallucinate text for silent
       // audio.
@@ -281,38 +304,35 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
       return;
     }
 
-    f = Transpose(f.data(), num_frames, feat_dim);
-    // now f is (1, feat_dim, num_frames)
-    std::array<int64_t, 3> shape{1, feat_dim, num_frames};
-    Ort::Value mel = Ort::Value::CreateTensor(memory_info, f.data(), f.size(),
-                                              shape.data(), shape.size());
-
     try {
-      auto cross_kv = model_->ForwardEncoder(std::move(mel));
-
-      std::vector<OfflineCohereTranscribeDecoderResult> results;
-      if (!config_.fusion.speech_token_bounds.empty()) {
-        if (auto *beam = dynamic_cast<OfflineCohereTranscribeBeamSearch *>(
-                decoder_.get())) {
-          SpeechTokenBoundsConfig sb_cfg;
-          if (SpeechTokenBoundsConfig::ParseJson(
-                  config_.fusion.speech_token_bounds, &sb_cfg)) {
-            auto tb =
-                ComputeSpeechTokenBounds(*s, sb_cfg, model_->GetMaxSeqLen(),
-                                         /*fallback_max_tokens_per_second=*/12);
-            results = beam->DecodeWithBounds(
-                std::move(cross_kv.first), std::move(cross_kv.second),
-                prompt_ids, eos, tb.max_tokens, tb.min_tokens);
-          }
+      OfflineCohereTranscribeDecoderResult result;
+      if (s->HasEncoderOutput()) {
+        // The pieces of a long utterance are searched one at a time and
+        // their tokens joined; an utterance encoded whole is one piece.
+        int32_t item = 0;
+        auto batch = s->TakeEncoderOutput(&item);
+        for (const auto &piece : batch->Pieces(item)) {
+          if (piece.first == piece.second) continue;
+          auto tokens =
+              Search(s,
+                     CohereTranscribeCrossAttention(model_.get(), *batch, item,
+                                                    piece.first, piece.second),
+                     prompt_ids, eos,
+                     (piece.second - piece.first) * kCohereSubsamplingFactor);
+          result.tokens.insert(result.tokens.end(), tokens.begin(),
+                               tokens.end());
         }
-      }
-      if (results.empty()) {
-        results = decoder_->Decode(std::move(cross_kv.first),
-                                   std::move(cross_kv.second), prompt_ids, eos,
-                                   num_frames);
+      } else {
+        f = Transpose(f.data(), num_frames, feat_dim);
+        // now f is (1, feat_dim, num_frames)
+        std::array<int64_t, 3> shape{1, feat_dim, num_frames};
+        Ort::Value mel = Ort::Value::CreateTensor(
+            memory_info, f.data(), f.size(), shape.data(), shape.size());
+        result.tokens = Search(s, model_->ForwardEncoder(std::move(mel)),
+                               prompt_ids, eos, num_frames);
       }
 
-      auto r = Convert(results[0], symbol_table_);
+      auto r = Convert(result, symbol_table_);
       s->SetResult(r);
     } catch (const Ort::Exception &ex) {
       SHERPA_ONNX_LOGE(
@@ -324,6 +344,49 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
   }
 
  private:
+  // One search over cross-attention keys and values that came from
+  // `num_feature_frames` feature frames; returns its tokens.
+  std::vector<int32_t> Search(OfflineStream *s,
+                              std::pair<Ort::Value, Ort::Value> cross_kv,
+                              const std::vector<int64_t> &prompt_ids,
+                              int64_t eos, int32_t num_feature_frames) const {
+    std::vector<OfflineCohereTranscribeDecoderResult> results;
+    if (!config_.fusion.speech_token_bounds.empty()) {
+      if (auto *beam = dynamic_cast<OfflineCohereTranscribeBeamSearch *>(
+              decoder_.get())) {
+        SpeechTokenBoundsConfig sb_cfg;
+        if (SpeechTokenBoundsConfig::ParseJson(
+                config_.fusion.speech_token_bounds, &sb_cfg)) {
+          auto tb =
+              ComputeSpeechTokenBounds(*s, sb_cfg, model_->GetMaxSeqLen(),
+                                       /*fallback_max_tokens_per_second=*/12);
+          results = beam->DecodeWithBounds(
+              std::move(cross_kv.first), std::move(cross_kv.second), prompt_ids,
+              eos, tb.max_tokens, tb.min_tokens);
+        }
+      }
+    }
+    if (results.empty()) {
+      results = decoder_->Decode(std::move(cross_kv.first),
+                                 std::move(cross_kv.second), prompt_ids, eos,
+                                 num_feature_frames);
+    }
+    return std::move(results[0].tokens);
+  }
+
+  // CohereHasSignal on the stream's features normalized per feature, where
+  // with windows on the encoder rather than the stream normalizes them.
+  bool HasSignal(const std::vector<float> &f) const {
+    if (config_.feat_config.nemo_normalize_in_stream || f.empty()) {
+      return CohereHasSignal(f.data(), static_cast<int32_t>(f.size()));
+    }
+    const int32_t dim = config_.feat_config.feature_dim;
+    std::vector<float> g = f;
+    NemoNormalizePerFeature(g.data(), static_cast<int32_t>(g.size()) / dim,
+                            dim);
+    return CohereHasSignal(g.data(), static_cast<int32_t>(g.size()));
+  }
+
   OfflineRecognitionResult Convert(
       const OfflineCohereTranscribeDecoderResult &src,
       const SymbolTable &sym_table) const {
@@ -358,6 +421,7 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
   SymbolTable symbol_table_;
   std::unique_ptr<OfflineCohereTranscribeModel> model_;
   std::unique_ptr<OfflineCohereTranscribeDecoder> decoder_;
+  std::unique_ptr<OfflineStreamEncoder> encoder_;
 };
 
 }  // namespace sherpa_onnx

@@ -37,6 +37,15 @@ class OfflineCohereTranscribeModel {
    */
   std::pair<Ort::Value, Ort::Value> ForwardEncoder(Ort::Value features) const;
 
+  // As ForwardEncoder, with the outputs on the host whatever the provider,
+  // for an encoder output that is cut or kept for a later search.
+  std::pair<Ort::Value, Ort::Value> ForwardEncoderOnHost(
+      Ort::Value features) const;
+
+  // A host tensor of floats on the device the decoder reads its
+  // cross-attention from; the tensor itself on the CPU provider.
+  Ort::Value ToDecoderDevice(Ort::Value host) const;
+
   /** Run the decoder model.
    *
    * @param tokens A int64 tensor of shape (N, num_tokens)

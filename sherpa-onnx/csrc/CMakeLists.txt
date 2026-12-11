@@ -51,6 +51,7 @@ set(sources
   offline-canary-model-config.cc
   offline-canary-model.cc
   offline-cohere-transcribe-beam-search.cc
+  offline-cohere-transcribe-encoder.cc
   offline-cohere-transcribe-greedy-search-decoder.cc
   offline-cohere-transcribe-model-config.cc
   offline-cohere-transcribe-model.cc
