@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/offline-cross-attention-rows.h"
 #include "sherpa-onnx/csrc/transpose.h"
 
 namespace sherpa_onnx {
@@ -85,8 +86,7 @@ std::unique_ptr<OfflineStreamEncoder> MakeWhisperStreamEncoder(
     auto dims = kv.first.GetTensorTypeAndShapeInfo().GetShape();
     if (dims.size() != 4)
       throw std::runtime_error("Expected rank-four Whisper cross-attention");
-    const int64_t layers = dims[0], batch = dims[1], time = dims[2],
-                  state = dims[3];
+    const int64_t layers = dims[0], batch = dims[1], time = dims[2];
     if (layers != model->DecoderLayers() || batch != shape[0] ||
         time != (shape[1] + 1) / 2 ||
         kv.second.GetTensorTypeAndShapeInfo().GetShape() != dims) {
@@ -94,21 +94,7 @@ std::unique_ptr<OfflineStreamEncoder> MakeWhisperStreamEncoder(
           "Whisper window encoder requires matching stride-two cross-attention "
           "keys and values");
     }
-    const int64_t width = 2 * layers * state;
-    std::array<int64_t, 3> packed_shape{batch, time, width};
-    auto rows = Ort::Value::CreateTensor<float>(model->Allocator(),
-                                                packed_shape.data(), 3);
-    auto dst = rows.GetTensorMutableData<float>();
-    const auto keys = kv.first.GetTensorData<float>();
-    const auto values = kv.second.GetTensorData<float>();
-    for (int64_t l = 0; l < layers; ++l) {
-      for (int64_t i = 0; i < batch * time; ++i) {
-        int64_t offset = (l * batch * time + i) * state;
-        auto row = dst + i * width + 2 * l * state;
-        std::copy_n(keys + offset, state, row);
-        std::copy_n(values + offset, state, row + state);
-      }
-    }
+    auto rows = PackCrossAttentionRows(model->Allocator(), kv.first, kv.second);
     auto n = lengths.GetTensorMutableData<int64_t>();
     for (int64_t i = 0; i < batch; ++i) n[i] = (n[i] + 1) / 2;
     std::vector<Ort::Value> result;
@@ -126,23 +112,10 @@ std::pair<Ort::Value, Ort::Value> TakeWhisperCrossAttention(
   auto batch = stream->TakeEncoderOutput(&item);
   int64_t time =
       model->DynamicCrossAttention() ? batch->Frames(item) : batch->MaxFrames();
-  int64_t width = batch->Dim(), layers = model->DecoderLayers();
-  int64_t state = width / (2 * layers);
-  std::array<int64_t, 4> shape{layers, 1, time, state};
-  auto k = Ort::Value::CreateTensor<float>(model->Allocator(), shape.data(), 4);
-  auto v = Ort::Value::CreateTensor<float>(model->Allocator(), shape.data(), 4);
-  auto keys = k.GetTensorMutableData<float>();
-  auto values = v.GetTensorMutableData<float>();
-  for (int64_t l = 0; l < layers; ++l) {
-    for (int64_t t = 0; t < time; ++t) {
-      auto row = batch->Row(item) + t * width + 2 * l * state;
-      int64_t offset = (l * time + t) * state;
-      std::copy_n(row, state, keys + offset);
-      std::copy_n(row + state, state, values + offset);
-    }
-  }
-  return {model->ToDecoderDevice(std::move(k)),
-          model->ToDecoderDevice(std::move(v))};
+  auto kv = UnpackCrossAttentionRows(model->Allocator(), *batch, item, 0, time,
+                                     model->DecoderLayers());
+  return {model->ToDecoderDevice(std::move(kv.first)),
+          model->ToDecoderDevice(std::move(kv.second))};
 }
 
 }  // namespace sherpa_onnx

@@ -55,6 +55,7 @@ set(sources
   offline-cohere-transcribe-model-config.cc
   offline-cohere-transcribe-model.cc
   offline-ctc-fst-decoder-config.cc
+  offline-cross-attention-rows.cc
   offline-ctc-fst-decoder.cc
   offline-ctc-greedy-search-decoder.cc
   offline-ctc-prefix-beam-search-decoder.cc

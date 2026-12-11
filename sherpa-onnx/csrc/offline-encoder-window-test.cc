@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "sherpa-onnx/csrc/offline-cross-attention-rows.h"
 #include "sherpa-onnx/csrc/offline-stream-encoder.h"
 #include "sherpa-onnx/csrc/offline-stream.h"
 
@@ -577,6 +578,46 @@ TEST(TakeEncoderOutputs, ViewsConsecutiveItemsAndCopiesOtherwise) {
   EXPECT_EQ(c[(4 + 1) * 2], 1.0f);  // item 0, frame 1
   EXPECT_EQ(c[(4 + 2) * 2], 0.0f);  // item 0's padding
   EXPECT_TRUE(copy.batches.empty());
+}
+
+TEST(CrossAttentionRows, UnpackRestoresEachItemsKeysAndValues) {
+  Ort::AllocatorWithDefaultOptions allocator;
+  // (layers 3, batch 2, time 4, state 5); keys and values differ.
+  std::array<int64_t, 4> shape{3, 2, 4, 5};
+  auto k = Ort::Value::CreateTensor<float>(allocator, shape.data(), 4);
+  auto v = Ort::Value::CreateTensor<float>(allocator, shape.data(), 4);
+  const int64_t n = 3 * 2 * 4 * 5;
+  for (int64_t i = 0; i != n; ++i) {
+    k.GetTensorMutableData<float>()[i] = static_cast<float>(i);
+    v.GetTensorMutableData<float>()[i] = static_cast<float>(-i);
+  }
+  auto rows = PackCrossAttentionRows(allocator, k, v);
+  EXPECT_EQ(rows.GetTensorTypeAndShapeInfo().GetShape(),
+            (std::vector<int64_t>{2, 4, 30}));
+  std::array<int64_t, 1> lengths_shape{2};
+  auto lengths =
+      Ort::Value::CreateTensor<int64_t>(allocator, lengths_shape.data(), 1);
+  lengths.GetTensorMutableData<int64_t>()[0] = 4;
+  lengths.GetTensorMutableData<int64_t>()[1] = 3;
+  EncoderOutputBatch batch(std::move(rows), lengths);
+  for (int32_t item = 0; item != 2; ++item) {
+    // Rows 1, 2 and 3 of the item.
+    auto kv = UnpackCrossAttentionRows(allocator, batch, item, 1, 3, 3);
+    EXPECT_EQ(kv.first.GetTensorTypeAndShapeInfo().GetShape(),
+              (std::vector<int64_t>{3, 1, 3, 5}));
+    for (int64_t l = 0; l != 3; ++l) {
+      for (int64_t t = 0; t != 3; ++t) {
+        for (int64_t s = 0; s != 5; ++s) {
+          const int64_t from = ((l * 2 + item) * 4 + 1 + t) * 5 + s;
+          const int64_t to = (l * 3 + t) * 5 + s;
+          EXPECT_EQ(kv.first.GetTensorData<float>()[to],
+                    static_cast<float>(from));
+          EXPECT_EQ(kv.second.GetTensorData<float>()[to],
+                    static_cast<float>(-from));
+        }
+      }
+    }
+  }
 }
 
 }  // namespace sherpa_onnx
