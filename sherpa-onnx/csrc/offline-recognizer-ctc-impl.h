@@ -251,6 +251,19 @@ class OfflineRecognizerCtcImpl : public OfflineRecognizerImpl {
   bool HonorsEncoderOptions() const override { return true; }
 
   void EncodeStreams(OfflineStream **ss, int32_t n) const override {
+    if (encoder_ && AnyTooShortForOmnilingual(ss, n)) {
+      // Such a stream gets an empty result and is not encoded.
+      std::vector<OfflineStream *> todo;
+      for (int32_t i = 0; i != n; ++i) {
+        if (AnyTooShortForOmnilingual(&ss[i], 1)) {
+          if (!ss[i]->HasEncoderOutput()) ss[i]->SetResult({});
+        } else {
+          todo.push_back(ss[i]);
+        }
+      }
+      encoder_->Encode(todo.data(), static_cast<int32_t>(todo.size()));
+      return;
+    }
     if (encoder_) {
       encoder_->Encode(ss, n);
       return;
@@ -322,18 +335,13 @@ class OfflineRecognizerCtcImpl : public OfflineRecognizerImpl {
   OfflineRecognizerConfig GetConfig() const override { return config_; }
 
  private:
-  // The shared encoder step, for every model whose input is feature frames.
-  // An omnilingual model's input is its samples: it keeps its own path and
-  // has no windows. A LiteRT model runs its own windows.
+  // The shared encoder step. A LiteRT model runs its own windows. An
+  // omnilingual model's input is its samples: with no --encoder.* option it
+  // keeps its own path, else its samples are the encoder's frames.
   void InitEncoder() {
     const auto &model_config = config_.model_config;
     if (!model_config.omnilingual.model.empty()) {
-      if (model_config.encoder.window.Enabled()) {
-        SHERPA_ONNX_LOGE(
-            "--encoder.window.seconds does not apply to an omnilingual ASR "
-            "model, whose input is samples");
-        SHERPA_ONNX_EXIT(-1);
-      }
+      if (model_config.encoder.Active()) InitOmnilingualEncoder();
       return;
     }
     OfflineEncoderConfig encoder = model_config.encoder;
@@ -365,6 +373,36 @@ class OfflineRecognizerCtcImpl : public OfflineRecognizerImpl {
     MoveStreamNormalizationToEncoder(encoder, &config_.feat_config, &adapter);
     encoder_ = std::make_unique<OfflineStreamEncoder>(
         std::move(adapter), encoder, config_.feat_config.frame_shift_ms);
+  }
+
+  // An omnilingual model's encoder frames are its 16 kHz samples, one value
+  // each, normalized over the window or utterance as the model normalizes
+  // a whole utterance; zero samples pad a batch, as in
+  // ForwardOmnilingualStreams.
+  void InitOmnilingualEncoder() {
+    constexpr int32_t kSamplesPerMs = 16;
+    OfflineEncoderAdapter adapter;
+    adapter.encode = [this](Ort::Value x, Ort::Value x_length) {
+      // The model takes (N, T) samples, not (N, T, 1).
+      auto shape = x.GetTensorTypeAndShapeInfo().GetShape();
+      std::array<int64_t, 2> samples_shape = {shape[0], shape[1]};
+      auto memory_info =
+          Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault);
+      Ort::Value samples = Ort::Value::CreateTensor(
+          memory_info, x.GetTensorMutableData<float>(), shape[0] * shape[1],
+          samples_shape.data(), samples_shape.size());
+      return model_->Forward(std::move(samples), std::move(x_length));
+    };
+    adapter.normalize = [this](float *f, int32_t num_frames, int32_t dim) {
+      model_->NormalizeFeatures(f, 1, num_frames * dim);
+    };
+    adapter.fixed_feat_dim = 1;
+    adapter.subsampling_factor = FrameShiftMs() * kSamplesPerMs;
+    adapter.batch = model_->SupportBatchProcessing();
+    adapter.rows = WindowBlend::Rows::kScores;
+    adapter.allocator = model_->Allocator();
+    encoder_ = std::make_unique<OfflineStreamEncoder>(
+        std::move(adapter), config_.model_config.encoder, 1.0f / kSamplesPerMs);
   }
 
   // Runs the model on a batch of streams; returns what Forward returns.
@@ -676,7 +714,7 @@ class OfflineRecognizerCtcImpl : public OfflineRecognizerImpl {
   SymbolTable symbol_table_;
   std::unique_ptr<OfflineCtcModel> model_;
   std::unique_ptr<OfflineCtcDecoder> decoder_;
-  // Null for an omnilingual model.
+  // Null for an omnilingual model with no --encoder.* option.
   std::unique_ptr<OfflineStreamEncoder> encoder_;
 };
 
