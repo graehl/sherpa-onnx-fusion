@@ -40,6 +40,10 @@ scorer. These were not run:
   Node native code compiled and the WebAssembly packer checked on a fake
   heap against clang's wasm32 layout. C#, Pascal, Swift, Dart, Kotlin and
   ArkTS were checked by reading only: no toolchain for them was at hand.
+- **`internal_lm_weight`** (`--internal-lm-weight`; 2026-12-11) is in
+  `FusionConfig`, the command line and `--fusion-config`. No binding has a
+  typed field for it; a binding sets it through `options_json`
+  (`{"internal-lm-weight": 0.2}`), which was not run from any binding.
 
 Known sharp edges, documented where they bite:
 

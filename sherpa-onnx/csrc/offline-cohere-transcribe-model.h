@@ -73,6 +73,28 @@ class OfflineCohereTranscribeModel {
       Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
       Ort::Value n_layer_cross_v, Ort::Value offset) const;
 
+  /** ForwardDecoder returning every output of the decoder graph: the three
+   *  above, then internal_lm_logits, shaped like logits, when HasInternalLm().
+   *
+   *  When DecoderBatches(), tokens may be (N, 1) and the self caches have N
+   *  in their batch dimension, for N hypotheses of one utterance at the same
+   *  offset; n_layer_cross_k and n_layer_cross_v keep a batch dimension of 1.
+   */
+  std::vector<Ort::Value> RunDecoder(Ort::Value tokens,
+                                     Ort::Value n_layer_self_k_cache,
+                                     Ort::Value n_layer_self_v_cache,
+                                     Ort::Value n_layer_cross_k,
+                                     Ort::Value n_layer_cross_v,
+                                     Ort::Value offset) const;
+
+  /** Whether the decoder graph has an internal_lm_logits output: an estimate
+   *  of the decoder's own language model, for --internal-lm-weight.
+   */
+  bool HasInternalLm() const;
+
+  /** Whether the decoder graph takes several hypotheses in one run. */
+  bool DecoderBatches() const;
+
   /** Return the initial self kv cache in a pair
    *  - n_layer_self_k_cache A 5-D tensor of shape
    *                         (n_text_layer, N, n_audio_ctx, n_text_state).

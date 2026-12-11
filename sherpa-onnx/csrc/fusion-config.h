@@ -79,6 +79,11 @@ struct FusionConfig {
   // if best_finished.score - beam.front().score > eos_continue_margin (<= 0
   // disables the margin check).
   float eos_continue_margin = 0.0f;
+  // Autoregressive beam search: each step's next-token score is
+  // log P_AED - internal_lm_weight * log P_ILM, the internal-LM estimate
+  // coming from the decoder's own run. Nonzero needs a decoder graph with an
+  // internal_lm_logits output.
+  float internal_lm_weight = 0.0f;
   // Optional JSON object (or `@path.json`) configuring SpeechTokenBoundsConfig
   // for estimating live speech duration (excising >0.5s silence/noise) and
   // deriving safe [min_tokens, max_tokens] per utterance.

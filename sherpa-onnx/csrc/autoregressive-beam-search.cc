@@ -5,7 +5,11 @@
 #include "sherpa-onnx/csrc/autoregressive-beam-search.h"
 
 #include <algorithm>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "sherpa-onnx/csrc/math.h"
 #include "sherpa-onnx/csrc/text-utils.h"
@@ -30,7 +34,38 @@ std::vector<float> ExtractWeights(const FusionConfig &fusion) {
   return weights;
 }
 
+// Turns a step's logits into next-token log scores in place:
+// log P_AED - internal_lm_weight * log P_ILM.
+void NormalizeStep(float internal_lm_weight, AutoregressiveStepResult *r) {
+  const int32_t n = static_cast<int32_t>(r->logits.size());
+  LogSoftmax(r->logits.data(), n);
+  if (internal_lm_weight == 0) return;
+  if (r->internal_lm_logits.size() != r->logits.size()) {
+    throw std::runtime_error(
+        "internal-lm-weight is set, but the decoder returns no internal-LM "
+        "logits (its graph needs an internal_lm_logits output)");
+  }
+  LogSoftmax(r->internal_lm_logits.data(), n);
+  for (int32_t i = 0; i < n; ++i) {
+    r->logits[i] -= internal_lm_weight * r->internal_lm_logits[i];
+  }
+}
+
 }  // namespace
+
+void AutoregressiveStepper::Start(AutoregressiveStepResult *result) {
+  result->cache = Initial(&result->logits);
+}
+
+void AutoregressiveStepper::StepBatch(
+    int32_t step, const std::vector<AutoregressiveStepItem> &items,
+    std::vector<AutoregressiveStepResult> *results) {
+  results->resize(items.size());
+  for (size_t i = 0; i < items.size(); ++i) {
+    (*results)[i].cache =
+        Step(items[i].last_token, step, items[i].cache, &(*results)[i].logits);
+  }
+}
 
 bool IsDefaultSpecialPiece(int32_t /*id*/, const std::string &piece) {
   if (piece.empty()) return true;
@@ -143,7 +178,8 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
            fusion_.length_bonus * trie.LengthIn(node, unit, final);
   };
 
-  std::vector<float> logits;
+  std::vector<AutoregressiveStepItem> items;
+  std::vector<AutoregressiveStepResult> stepped;
   std::vector<Hypothesis> beam(1);
   bool has_best_finished = false;
   Hypothesis best_finished;
@@ -154,6 +190,22 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
     std::vector<Hypothesis> ends;
     std::vector<uint32_t> end_nodes;
 
+    // One stepper call for every live hypothesis of the step.
+    if (step == 0) {
+      stepped.assign(1, AutoregressiveStepResult());
+      stepper->Start(&stepped[0]);
+    } else {
+      items.clear();
+      for (const auto &parent : beam) {
+        if (!parent.finished) {
+          items.push_back({trie.At(parent.node)->token, parent.cache});
+        }
+      }
+      stepped.clear();
+      stepper->StepBatch(step, items, &stepped);
+    }
+    size_t live = 0;
+
     for (const auto &parent : beam) {
       if (parent.finished) {
         next.push_back(parent);
@@ -163,12 +215,11 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
       end.finished = true;
       end.cache.reset();
 
-      std::shared_ptr<void> cache =
-          step == 0 ? stepper->Initial(&logits)
-                    : stepper->Step(trie.At(parent.node)->token, step,
-                                    parent.cache, &logits);
+      AutoregressiveStepResult &result = stepped[live++];
+      NormalizeStep(fusion_.internal_lm_weight, &result);
+      const std::shared_ptr<void> &cache = result.cache;
+      const std::vector<float> &logits = result.logits;
       const int32_t logit_size = static_cast<int32_t>(logits.size());
-      LogSoftmax(logits.data(), logit_size);
 
       if (step < limit) {
         const int32_t cand_limit =
@@ -256,7 +307,8 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
       // Only admit an <eos> hypothesis into best_finished if it would have
       // survived the active beam cut (and score_beam) at this step. Otherwise a
       // low-probability early <eos> (e.g. step 1) can sit unpruned outside the
-      // beam and beat a full utterance whenever net per-token score is negative.
+      // beam and beat a full utterance whenever net per-token score is
+      // negative.
       const bool beam_full = next.size() >= width_;
       const float beam_floor = beam_full ? next.back().score : -1e30f;
       const float score_floor =

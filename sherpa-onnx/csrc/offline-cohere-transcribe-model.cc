@@ -109,6 +109,34 @@ class OfflineCohereTranscribeModel::Impl {
       Ort::Value tokens, Ort::Value n_layer_self_k_cache,
       Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
       Ort::Value n_layer_cross_v, Ort::Value offset) {
+    auto decoder_out =
+        RunDecoder(std::move(tokens), std::move(n_layer_self_k_cache),
+                   std::move(n_layer_self_v_cache), std::move(n_layer_cross_k),
+                   std::move(n_layer_cross_v), std::move(offset));
+    return std::tuple<Ort::Value, Ort::Value, Ort::Value>{
+        std::move(decoder_out[0]), std::move(decoder_out[1]),
+        std::move(decoder_out[2])};
+  }
+
+  bool HasInternalLm() const {
+    return decoder_output_names_.size() > 3 &&
+           decoder_output_names_[3] == "internal_lm_logits";
+  }
+
+  // The caches of a batch are gathered on the host, so a decoder whose
+  // caches stay on the GPU is run one hypothesis at a time.
+  bool DecoderBatches() const {
+    return !use_cuda_iobinding_ && decoder_sess_->GetInputTypeInfo(0)
+                                           .GetTensorTypeAndShapeInfo()
+                                           .GetShape()[0] < 0;
+  }
+
+  std::vector<Ort::Value> RunDecoder(Ort::Value tokens,
+                                     Ort::Value n_layer_self_k_cache,
+                                     Ort::Value n_layer_self_v_cache,
+                                     Ort::Value n_layer_cross_k,
+                                     Ort::Value n_layer_cross_v,
+                                     Ort::Value offset) {
     std::array<Ort::Value, 6> decoder_input = {std::move(tokens),
                                                std::move(n_layer_self_k_cache),
                                                std::move(n_layer_self_v_cache),
@@ -129,6 +157,9 @@ class OfflineCohereTranscribeModel::Impl {
       binding.BindOutput(decoder_output_names_ptr_[0], cpu_mem_info_);
       binding.BindOutput(decoder_output_names_ptr_[1], *cuda_mem_info_);
       binding.BindOutput(decoder_output_names_ptr_[2], *cuda_mem_info_);
+      for (size_t i = 3; i < decoder_output_names_ptr_.size(); ++i) {
+        binding.BindOutput(decoder_output_names_ptr_[i], cpu_mem_info_);
+      }
 
       binding.SynchronizeInputs();
       decoder_sess_->Run(Ort::RunOptions{nullptr}, binding);
@@ -141,9 +172,7 @@ class OfflineCohereTranscribeModel::Impl {
           decoder_output_names_ptr_.size());
     }
 
-    return std::tuple<Ort::Value, Ort::Value, Ort::Value>{
-        std::move(decoder_out[0]), std::move(decoder_out[1]),
-        std::move(decoder_out[2])};
+    return decoder_out;
   }
 
   std::pair<Ort::Value, Ort::Value> GetInitialSelfKVCache() {
@@ -371,6 +400,24 @@ OfflineCohereTranscribeModel::ForwardDecoder(Ort::Value tokens,
       std::move(tokens), std::move(n_layer_self_k_cache),
       std::move(n_layer_self_v_cache), std::move(n_layer_cross_k),
       std::move(n_layer_cross_v), std::move(offset));
+}
+
+std::vector<Ort::Value> OfflineCohereTranscribeModel::RunDecoder(
+    Ort::Value tokens, Ort::Value n_layer_self_k_cache,
+    Ort::Value n_layer_self_v_cache, Ort::Value n_layer_cross_k,
+    Ort::Value n_layer_cross_v, Ort::Value offset) const {
+  return impl_->RunDecoder(std::move(tokens), std::move(n_layer_self_k_cache),
+                           std::move(n_layer_self_v_cache),
+                           std::move(n_layer_cross_k),
+                           std::move(n_layer_cross_v), std::move(offset));
+}
+
+bool OfflineCohereTranscribeModel::HasInternalLm() const {
+  return impl_->HasInternalLm();
+}
+
+bool OfflineCohereTranscribeModel::DecoderBatches() const {
+  return impl_->DecoderBatches();
 }
 
 std::pair<Ort::Value, Ort::Value>

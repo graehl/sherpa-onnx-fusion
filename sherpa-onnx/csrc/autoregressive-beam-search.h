@@ -44,12 +44,42 @@ SearchToken DecodeUtf8Piece(const std::string &bytes,
                             WordStartMarker word_start, bool lower,
                             std::string *unfinished_suffix);
 
+// One live hypothesis to advance: its last token and the opaque KV cache from
+// before that token.
+struct AutoregressiveStepItem {
+  int32_t last_token = 0;
+  std::shared_ptr<void> cache;
+};
+
+// What a decoder step gives for one hypothesis.
+struct AutoregressiveStepResult {
+  // Next-token logits, over the legal range to normalize with LogSoftmax.
+  std::vector<float> logits;
+  // The model's internal-LM logits for the same next token, same size as
+  // `logits`; empty when the model has no internal-LM output.
+  std::vector<float> internal_lm_logits;
+  std::shared_ptr<void> cache;  // The KV cache after the step.
+};
+
 // Per-utterance model transition interface for AutoregressiveBeamSearch.
 // Each AED model adapter implements this over its own ONNX/LiteRT decoder and
 // opaque KV cache representation.
+//
+// The search calls Start once and StepBatch once per later step. An adapter
+// implements Initial and Step, and overrides Start and StepBatch when its
+// decoder returns internal-LM logits or takes several hypotheses in one run.
 class AutoregressiveStepper {
  public:
   virtual ~AutoregressiveStepper() = default;
+
+  // Step 0 (prefill). The default calls Initial.
+  virtual void Start(AutoregressiveStepResult *result);
+
+  // Step `step` (>= 1) for every item; results[i] is for items[i]. The default
+  // calls Step once per item.
+  virtual void StepBatch(int32_t step,
+                         const std::vector<AutoregressiveStepItem> &items,
+                         std::vector<AutoregressiveStepResult> *results);
 
   // Step 0 (prefill): writes the initial next-token logits into `logits`
   // (containing the legal range to normalize with LogSoftmax) and returns the

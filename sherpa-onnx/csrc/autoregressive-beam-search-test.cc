@@ -425,5 +425,108 @@ TEST(AutoregressiveBeamSearch, PostEosContinuationRejectsLowScoreEarlyEos) {
             (std::vector<int32_t>{0, 1, 2}));
 }
 
+// A PrefixStepper that takes each step's hypotheses in one StepBatch call,
+// records how many each call had, and optionally returns internal-LM logits.
+class BatchStepper : public PrefixStepper {
+ public:
+  BatchStepper(LogitsFn fn, LogitsFn internal_lm)
+      : PrefixStepper(fn), fn_(std::move(fn)), ilm_(std::move(internal_lm)) {}
+
+  void Start(AutoregressiveStepResult *result) override { Fill({}, result); }
+
+  void StepBatch(int32_t step, const std::vector<AutoregressiveStepItem> &items,
+                 std::vector<AutoregressiveStepResult> *results) override {
+    batch_sizes.push_back(static_cast<int32_t>(items.size()));
+    results->resize(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+      auto prefix =
+          *std::static_pointer_cast<std::vector<int32_t>>(items[i].cache);
+      EXPECT_EQ(static_cast<int32_t>(prefix.size()) + 1, step);
+      prefix.push_back(items[i].last_token);
+      Fill(std::move(prefix), &(*results)[i]);
+    }
+  }
+
+  std::vector<int32_t> batch_sizes;
+
+ private:
+  void Fill(std::vector<int32_t> prefix, AutoregressiveStepResult *result) {
+    result->logits = fn_(prefix);
+    if (ilm_) result->internal_lm_logits = ilm_(prefix);
+    result->cache = std::make_shared<std::vector<int32_t>>(std::move(prefix));
+  }
+
+  LogitsFn fn_;
+  LogitsFn ilm_;
+};
+
+TEST(AutoregressiveBeamSearch, StepsAllLiveHypothesesInOneCall) {
+  // Tokens: 0 = "a", 1 = "b", 2 = "c", 3 = "<|eos|>". Every prefix prefers
+  // the token after its last one, so a beam of 3 keeps several alive.
+  auto symbols = MakeSymbols({"a", "b", "c", "<|eos|>"});
+  AutoregressiveVocabSpec vocab;
+  vocab.vocab_size = 4;
+  vocab.is_special = [](int32_t, const std::string &s) {
+    return s == "<|eos|>";
+  };
+  FusionConfig fusion;
+  fusion.token_candidates = 3;
+  AutoregressiveBeamSearch search(symbols, vocab, fusion, /*width=*/3);
+
+  auto logits_fn = [](const std::vector<int32_t> &prefix) {
+    std::vector<float> logits{0.3f, 0.2f, 0.1f, -3.0f};
+    if (prefix.size() == 3) return std::vector<float>{0, 0, 0, 6.0f};
+    if (!prefix.empty()) logits[(prefix.back() + 1) % 3] += 1.0f;
+    return logits;
+  };
+  AutoregressiveDecodeParams params{/*eos_id=*/3, 0, /*max_tokens=*/5};
+
+  PrefixStepper one_by_one(logits_fn);
+  BatchStepper batched(logits_fn, nullptr);
+  auto expected = search.Decode(&one_by_one, params);
+  EXPECT_EQ(expected, (std::vector<int32_t>{0, 1, 2}));
+  EXPECT_EQ(search.Decode(&batched, params), expected);
+  // Steps 1 to 3 take the whole beam of 3 at once; step 4 would only have
+  // finished hypotheses.
+  EXPECT_EQ(batched.batch_sizes, (std::vector<int32_t>{3, 3, 3}));
+}
+
+TEST(AutoregressiveBeamSearch, SubtractsInternalLm) {
+  // Tokens: 0 = "a", 1 = "b", 2 = "<|eos|>". The recognizer slightly prefers
+  // "a", which its internal LM predicts strongly: log P_AED is about -0.31
+  // for "a" and -1.31 for "b", log P_ILM -0.10 and -3.10.
+  auto symbols = MakeSymbols({"a", "b", "<|eos|>"});
+  AutoregressiveVocabSpec vocab;
+  vocab.vocab_size = 3;
+  vocab.is_special = [](int32_t, const std::string &s) {
+    return s == "<|eos|>";
+  };
+  auto logits_fn = [](const std::vector<int32_t> &prefix) {
+    if (prefix.empty()) return std::vector<float>{1.0f, 0.0f, -10.0f};
+    return std::vector<float>{0.0f, 0.0f, 5.0f};
+  };
+  auto ilm_fn = [](const std::vector<int32_t> &prefix) {
+    if (prefix.empty()) return std::vector<float>{3.0f, 0.0f, 0.0f};
+    return std::vector<float>{0.0f, 0.0f, 0.0f};
+  };
+  AutoregressiveDecodeParams params{/*eos_id=*/2, 0, /*max_tokens=*/1};
+
+  FusionConfig fusion;
+  fusion.token_candidates = 3;
+  {
+    AutoregressiveBeamSearch search(symbols, vocab, fusion, /*width=*/2);
+    BatchStepper stepper(logits_fn, ilm_fn);
+    EXPECT_EQ(search.Decode(&stepper, params), (std::vector<int32_t>{0}));
+  }
+  fusion.internal_lm_weight = 1.0f;
+  AutoregressiveBeamSearch search(symbols, vocab, fusion, /*width=*/2);
+  BatchStepper stepper(logits_fn, ilm_fn);
+  EXPECT_EQ(search.Decode(&stepper, params), (std::vector<int32_t>{1}));
+
+  // A model without internal-LM logits cannot honor the weight.
+  PrefixStepper no_internal_lm(logits_fn);
+  EXPECT_THROW(search.Decode(&no_internal_lm, params), std::runtime_error);
+}
+
 }  // namespace
 }  // namespace sherpa_onnx

@@ -105,6 +105,12 @@ void FusionConfig::Register(ParseOptions *po) {
                "With --eos-continue-steps > 0: aggressive early stop once the "
                "best active prefix falls more than this score below the best "
                "finished hypothesis (<= 0 disables).");
+  po->Register("internal-lm-weight", &internal_lm_weight,
+               "Autoregressive beam search: this times the decoder's "
+               "internal-LM log probability is subtracted from each token's "
+               "score, for use with a fused LM on speech unlike the "
+               "recognizer's training data. Needs a decoder model with an "
+               "internal_lm_logits output; 0 disables.");
   po->Register("speech-token-bounds", &speech_token_bounds,
                "Optional JSON object (or @path.json) specifying safe "
                "[min_tokens, max_tokens] from estimated live speech duration "
@@ -190,6 +196,7 @@ std::string FusionConfig::ToString() const {
   os << "waiting_score_beam=" << waiting_score_beam << ", ";
   os << "eos_continue_steps=" << eos_continue_steps << ", ";
   os << "eos_continue_margin=" << eos_continue_margin << ", ";
+  os << "internal_lm_weight=" << internal_lm_weight << ", ";
   os << "speech_token_bounds=\"" << speech_token_bounds << "\")";
   return os.str();
 }
