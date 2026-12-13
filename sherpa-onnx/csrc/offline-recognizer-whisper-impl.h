@@ -56,7 +56,9 @@ class OfflineRecognizerWhisperImpl : public OfflineRecognizerImpl {
 
     if (config_.decoding_method == "greedy_search") {
       decoder_ = std::make_unique<OfflineWhisperGreedySearchDecoder>(
-          config_.model_config.whisper, model_.get());
+          config_.model_config.whisper, model_.get(),
+          std::unique_ptr<OfflineWhisperBeamSearch>{},
+          config_.fusion.loop_guard);
     } else if (config_.decoding_method == "prefix_beam_search") {
       auto beam = std::make_unique<OfflineWhisperBeamSearch>(
           model_.get(), symbol_table_, config_.fusion,

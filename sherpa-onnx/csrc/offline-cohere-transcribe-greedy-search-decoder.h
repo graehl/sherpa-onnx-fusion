@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "sherpa-onnx/csrc/autoregressive-repetition-guard.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-decoder.h"
 #include "sherpa-onnx/csrc/offline-cohere-transcribe-model.h"
 
@@ -16,8 +17,9 @@ class OfflineCohereTranscribeGreedySearchDecoder
     : public OfflineCohereTranscribeDecoder {
  public:
   explicit OfflineCohereTranscribeGreedySearchDecoder(
-      OfflineCohereTranscribeModel *model)
-      : model_(model) {}
+      OfflineCohereTranscribeModel *model,
+      const RepetitionGuardConfig &loop_guard = {})
+      : model_(model), loop_guard_(loop_guard) {}
 
   std::vector<OfflineCohereTranscribeDecoderResult> Decode(
       Ort::Value cross_k, Ort::Value cross_v,
@@ -26,6 +28,7 @@ class OfflineCohereTranscribeGreedySearchDecoder
 
  private:
   OfflineCohereTranscribeModel *model_;  // not owned
+  RepetitionGuardConfig loop_guard_;
 };
 
 }  // namespace sherpa_onnx

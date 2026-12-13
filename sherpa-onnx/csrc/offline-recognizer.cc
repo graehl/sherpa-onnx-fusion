@@ -174,6 +174,8 @@ static bool ValidateOfflineRecognizerConfig(
         "Given --decoding-method='%s'",
         config.decoding_method.c_str());
     return false;
+  } else if (!config.fusion.loop_guard.Validate()) {
+    return false;
   }
 
   if (!config.hotwords_file.empty() && !exists(config.hotwords_file)) {

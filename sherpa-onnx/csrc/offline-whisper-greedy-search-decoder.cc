@@ -211,6 +211,7 @@ OfflineWhisperGreedySearchDecoder::Decode(
   }
 
   std::vector<int32_t> predicted_tokens;
+  std::vector<int32_t> text_tokens;
 
   // Storage for accumulated attention weights
   std::vector<std::vector<float>> all_attention_weights;
@@ -255,6 +256,10 @@ OfflineWhisperGreedySearchDecoder::Decode(
 
     predicted_tokens.push_back(max_token_id);
     all_tokens.push_back(max_token_id);
+    if (loop_guard_.Enabled() &&
+        (!enable_segment_timestamps || max_token_id < timestamp_begin)) {
+      text_tokens.push_back(max_token_id);
+    }
 
     // Track if this is a timestamp token (for filtering in DTW)
     if (max_token_id >= timestamp_begin) {
@@ -312,7 +317,22 @@ OfflineWhisperGreedySearchDecoder::Decode(
       ApplyTimestampRules(logits_copy.data(), vocab_size, all_tokens,
                           sample_begin, timestamp_begin, no_timestamps, eot,
                           -1);  // -1 = no max_initial constraint
-      max_token_id = MaxElementIndex(logits_copy.data(), vocab_size);
+      if (loop_guard_.Enabled()) {
+        // Only text tokens (< timestamp_begin) are subject to loop detection;
+        // timestamp tokens and eot are always allowed.
+        max_token_id = MaxElementIndex(logits_copy.data(), vocab_size);
+        if (max_token_id < timestamp_begin && max_token_id != eot &&
+            WouldTriggerRepetitionLoop(text_tokens, max_token_id,
+                                       loop_guard_)) {
+          max_token_id = SelectGuardedGreedyToken(
+              logits_copy.data(), vocab_size, eot, text_tokens, loop_guard_);
+        }
+      } else {
+        max_token_id = MaxElementIndex(logits_copy.data(), vocab_size);
+      }
+    } else if (loop_guard_.Enabled()) {
+      max_token_id = SelectGuardedGreedyToken(p_logits, vocab_size, eot,
+                                              text_tokens, loop_guard_);
     } else {
       max_token_id = MaxElementIndex(p_logits, vocab_size);
     }

@@ -29,7 +29,7 @@ everything is kept in the
 | Shared prefix trie with scorer waves | `scored-prefix-trie.h` | § Model and state representation |
 | CTC prefix search, sum and max | `ctc-prefix-search.h` | § Search semantics |
 | Transducer, RNN-T, TDT prefix search | `transducer-prefix-search.h` | § Search semantics |
-| Autoregressive (encoder-decoder) beam search | `autoregressive-beam-search.h`; adapters `offline-{cohere-transcribe,whisper,canary}-beam-search.h` | § Autoregressive decoders |
+| Autoregressive (encoder-decoder) beam search | `autoregressive-beam-search.h`, `autoregressive-repetition-guard.h`; adapters `offline-{cohere-transcribe,whisper,canary,omnilingual-asr-llm}-beam-search.h` | § Autoregressive decoders |
 | `kenlm` scorer | `kenlm-scorer.h` | needs `-DSHERPA_ONNX_ENABLE_KENLM=ON` (KenLM is LGPL) |
 | `onnx-rnn` scorer (LSTM or GRU) | `recurrent-lm-scorer.h`, `onnx-recurrent-lm-step.cc` | character or recognizer-token units |
 | `onnx-kv` scorer (transformer LM with a key-value cache) | `onnx-kv-cache-lm-step.h`, over `recurrent-lm-scorer.h` | § Scorer types |
@@ -855,6 +855,23 @@ this repository cannot reproduce: batched, a float graph agreed on every
 recording and an int8 graph differed on a few when a scorer was fused), and
 a recognizer serving one microphone has little use for the batch.
 
+An optional consecutive token n-gram repetition-loop guard
+(`autoregressive-repetition-guard.{h,cc}`, `--loop-guard.max-repeats`,
+`--loop-guard.min-ngram`, `--loop-guard.max-ngram`, default off with
+`max-repeats=0`) prevents attention-decoder repetition loops in both
+`AutoregressiveBeamSearch` (Canary, Cohere Transcribe, Whisper, OmniASR-LLM)
+and the Canary, Cohere Transcribe and Whisper greedy decoders. When
+`max-repeats > 0`, extending a hypothesis with a candidate token is forbidden
+if doing so would create `max-repeats + 1` consecutive identical copies of the
+trailing n-gram for any `n` in `[min-ngram, max-ngram]` (default `[2, 24]`).
+Blocked extensions are skipped before creating trie children or querying
+external scorers, so the beam falls back to its remaining non-looping
+extensions or EOS; greedy search falls back to the highest-logit non-looping
+token or EOS. In Whisper greedy mode with segment timestamps, timestamp tokens
+are excluded from the repetition history and are never blocked. With chunked
+pieces (`--encoder.window.seconds`), each piece is searched separately so the
+guard resets per piece.
+
 Not built:
 
 - A gather on the device. With the CUDA I/O binding the caches stay on the
@@ -1461,6 +1478,7 @@ offline NeMo transducer models. The options are fields of `FusionConfig`
 | `--fusion-config` | | JSON file of any of these options |
 | `--length-bonus`, `--length-bonus-unit` | 0, `token` | Added to a prefix's score per token or per word |
 | `--internal-lm-weight` | 0 | Autoregressive decoders whose graph returns internal-LM logits: the weight of that log probability subtracted from the decoder's, with or without a scorer; 0 does not request the output, and is what decoding without an LM uses (§ Autoregressive decoders) |
+| `--loop-guard.max-repeats`, `--loop-guard.min-ngram`, `--loop-guard.max-ngram` | 0, 2, 24 | Autoregressive decoders (beam and greedy): forbid extending a hypothesis when appending the candidate token would create `max-repeats + 1` consecutive identical copies of any token n-gram of length in `[min-ngram, max-ngram]`; 0 disables (recommended enabled setting: `--loop-guard.max-repeats=3`) (§ Autoregressive decoders) |
 | `--ctc-alignment` | `sum` | CTC only: `sum` or `max` (§ Search semantics) |
 | `--ctc-prior`, `--ctc-prior-weight` | none, 1 | CTC only: a label-prior correction (below) |
 | `--scorer-text-case` | `keep` | `lower` gives character scorers lowercase text; the output keeps its case |

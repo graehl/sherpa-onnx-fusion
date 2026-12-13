@@ -139,7 +139,7 @@ class OfflineRecognizerCohereTranscribeImpl : public OfflineRecognizerImpl {
           config_.max_active_paths);
     } else if (config_.decoding_method == "greedy_search") {
       decoder_ = std::make_unique<OfflineCohereTranscribeGreedySearchDecoder>(
-          model_.get());
+          model_.get(), config_.fusion.loop_guard);
     } else {
       SHERPA_ONNX_LOGE(
           "Unsupported decoding_method for Cohere Transcribe: '%s' "

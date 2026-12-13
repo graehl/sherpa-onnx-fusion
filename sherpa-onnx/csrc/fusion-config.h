@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "sherpa-onnx/csrc/autoregressive-repetition-guard.h"
 #include "sherpa-onnx/csrc/parse-options.h"
 #include "sherpa-onnx/csrc/scorer-options.h"
 
@@ -90,6 +91,10 @@ struct FusionConfig {
   // for estimating live speech duration (excising >0.5s silence/noise) and
   // deriving safe [min_tokens, max_tokens] per utterance.
   std::string speech_token_bounds;
+
+  // Autoregressive decoder repetition-loop guard (--loop-guard.*). Off by
+  // default (max_repeats == 0).
+  RepetitionGuardConfig loop_guard;
 
   void Register(ParseOptions *po);
   bool Validate() const;

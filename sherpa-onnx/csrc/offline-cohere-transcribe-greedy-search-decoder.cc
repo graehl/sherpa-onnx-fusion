@@ -98,7 +98,12 @@ OfflineCohereTranscribeGreedySearchDecoder::Decode(
 
     const float *p_logits = std::get<0>(decoder_out).GetTensorData<float>();
 
-    max_token_id = MaxElementIndex(p_logits, vocab_size);
+    if (loop_guard_.Enabled()) {
+      max_token_id = SelectGuardedGreedyToken(p_logits, vocab_size, eos,
+                                              predicted_tokens, loop_guard_);
+    } else {
+      max_token_id = MaxElementIndex(p_logits, vocab_size);
+    }
   }
 
   std::vector<OfflineCohereTranscribeDecoderResult> ans(1);

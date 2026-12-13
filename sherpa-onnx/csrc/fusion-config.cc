@@ -116,6 +116,7 @@ void FusionConfig::Register(ParseOptions *po) {
                "Optional JSON object (or @path.json) specifying safe "
                "[min_tokens, max_tokens] from estimated live speech duration "
                "(excising silence/noise intervals > min_silence_seconds).");
+  loop_guard.Register(po);
 }
 
 bool FusionConfig::Validate() const {
@@ -167,6 +168,9 @@ bool FusionConfig::Validate() const {
       return false;
     }
   }
+  if (!loop_guard.Validate()) {
+    return false;
+  }
   return true;
 }
 
@@ -198,7 +202,8 @@ std::string FusionConfig::ToString() const {
   os << "eos_continue_steps=" << eos_continue_steps << ", ";
   os << "eos_continue_margin=" << eos_continue_margin << ", ";
   os << "internal_lm_weight=" << internal_lm_weight << ", ";
-  os << "speech_token_bounds=\"" << speech_token_bounds << "\")";
+  os << "speech_token_bounds=\"" << speech_token_bounds << "\", ";
+  os << "loop_guard=" << loop_guard.ToString() << ")";
   return os.str();
 }
 

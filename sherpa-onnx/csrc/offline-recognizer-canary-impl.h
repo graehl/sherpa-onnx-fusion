@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "sherpa-onnx/csrc/autoregressive-repetition-guard.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-canary-beam-search.h"
 #include "sherpa-onnx/csrc/offline-canary-model.h"
@@ -313,7 +314,13 @@ class OfflineRecognizerCanaryImpl : public OfflineRecognizerImpl {
         std::tie(logits, decoder_states) = RunDecoder(
             tokens.back(), decoder_input.size() + i - 1,
             std::move(decoder_states), View(&enc_states), View(&enc_mask));
-        tokens.push_back(GetMaxTokenId(&logits));
+        if (config_.fusion.loop_guard.Enabled()) {
+          tokens.push_back(SelectGuardedGreedyToken(
+              logits.GetTensorData<float>(), meta.vocab_size, eos, tokens,
+              config_.fusion.loop_guard));
+        } else {
+          tokens.push_back(GetMaxTokenId(&logits));
+        }
       }
 
       // remove the last eos token

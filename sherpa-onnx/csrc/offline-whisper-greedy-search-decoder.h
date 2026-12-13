@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "sherpa-onnx/csrc/autoregressive-repetition-guard.h"
 #include "sherpa-onnx/csrc/offline-whisper-beam-search.h"
 #include "sherpa-onnx/csrc/offline-whisper-decoder.h"
 #include "sherpa-onnx/csrc/offline-whisper-model.h"
@@ -19,8 +20,9 @@ class OfflineWhisperGreedySearchDecoder : public OfflineWhisperDecoder {
  public:
   OfflineWhisperGreedySearchDecoder(
       const OfflineWhisperModelConfig &config, OfflineWhisperModel *model,
-      std::unique_ptr<OfflineWhisperBeamSearch> beam = {})
-      : model_(model), beam_(std::move(beam)) {
+      std::unique_ptr<OfflineWhisperBeamSearch> beam = {},
+      const RepetitionGuardConfig &loop_guard = {})
+      : model_(model), beam_(std::move(beam)), loop_guard_(loop_guard) {
     SetConfig(config);
   }
 
@@ -34,6 +36,7 @@ class OfflineWhisperGreedySearchDecoder : public OfflineWhisperDecoder {
   OfflineWhisperModelConfig config_;
   OfflineWhisperModel *model_;  // not owned
   std::unique_ptr<OfflineWhisperBeamSearch> beam_;
+  RepetitionGuardConfig loop_guard_;
 };
 
 }  // namespace sherpa_onnx

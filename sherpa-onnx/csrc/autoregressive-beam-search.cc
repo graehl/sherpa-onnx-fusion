@@ -180,6 +180,7 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
 
   std::vector<AutoregressiveStepItem> items;
   std::vector<AutoregressiveStepResult> stepped;
+  std::vector<int32_t> parent_tokens;
   std::vector<Hypothesis> beam(1);
   bool has_best_finished = false;
   Hypothesis best_finished;
@@ -227,10 +228,18 @@ std::vector<int32_t> AutoregressiveBeamSearch::Decode(
                 ? std::min(params.candidate_vocab_size, logit_size)
                 : logit_size;
         const int32_t k = std::min(topk, cand_limit);
+        if (fusion_.loop_guard.Enabled()) {
+          trie.TokensOf(parent.node, &parent_tokens);
+        }
         for (int32_t id : TopkIndex(logits.data(), cand_limit, k)) {
           if (id == eos ||
               id >= static_cast<int32_t>(vocabulary_->tokens.size()) ||
               !vocabulary_->tokens[id].emit) {
+            continue;
+          }
+          if (fusion_.loop_guard.Enabled() &&
+              WouldTriggerRepetitionLoop(parent_tokens, id,
+                                         fusion_.loop_guard)) {
             continue;
           }
           Hypothesis child;
