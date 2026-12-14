@@ -260,6 +260,15 @@ list(APPEND sources
   offline-diacritization-impl.cc
   unigram-tokenizer.cc
 )
+# Machine Translation (MADLAD-400 ONNX + Gemma 4 LiteRT-LM)
+list(APPEND sources
+  madlad-tokenizer.cc
+  offline-translator-model-config.cc
+  offline-translator-madlad-impl.cc
+  offline-translator-gemma-litertlm-impl.cc
+  offline-translator-impl.cc
+  offline-translator.cc
+)
 if(SHERPA_ONNX_ENABLE_RKNN)
   list(APPEND sources
     ./rknn/context-blocking-queue-rknn.cc
@@ -589,6 +598,7 @@ if(SHERPA_ONNX_ENABLE_BINARY)
   add_executable(sherpa-onnx-offline-present sherpa-onnx-offline-present.cc)
   add_executable(sherpa-onnx-offline-punctuation sherpa-onnx-offline-punctuation.cc)
   add_executable(sherpa-onnx-offline-source-separation sherpa-onnx-offline-source-separation.cc)
+  add_executable(sherpa-onnx-offline-translator sherpa-onnx-offline-translator.cc)
   add_executable(sherpa-onnx-online-denoiser sherpa-onnx-online-denoiser.cc)
   add_executable(sherpa-onnx-online-punctuation sherpa-onnx-online-punctuation.cc)
   add_executable(sherpa-onnx-version sherpa-onnx-version.cc version.cc)
@@ -618,6 +628,7 @@ if(SHERPA_ONNX_ENABLE_BINARY)
     sherpa-onnx-offline-present
     sherpa-onnx-offline-punctuation
     sherpa-onnx-offline-source-separation
+    sherpa-onnx-offline-translator
     sherpa-onnx-online-denoiser
     sherpa-onnx-online-punctuation
     sherpa-onnx-vad
@@ -950,6 +961,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     nemo-transducer-prefix-segment-test.cc
     recurrent-lm-scorer-test.cc
     rescoring-scorer-test.cc
+    offline-translator-test.cc
     unigram-tokenizer-test.cc
     regex-lang-test.cc
     scorer-test.cc

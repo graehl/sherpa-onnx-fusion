@@ -291,6 +291,7 @@ mod offline_presentation;
 mod offline_punctuation;
 mod offline_speaker_diarization;
 mod offline_speech_denoiser;
+mod offline_translator;
 mod online_asr;
 mod online_punctuation;
 mod online_speech_denoiser;
@@ -313,6 +314,7 @@ pub use offline_presentation::*;
 pub use offline_punctuation::*;
 pub use offline_speaker_diarization::*;
 pub use offline_speech_denoiser::*;
+pub use offline_translator::*;
 pub use online_asr::*;
 pub use online_punctuation::*;
 pub use online_speech_denoiser::*;
@@ -366,7 +368,9 @@ mod serde_tests {
             OfflineFireRedAsrCtcModelConfig,
             OfflineFireRedAsrModelConfig,
             OfflineFunASRNanoModelConfig,
+            OfflineGemmaMtModelConfig,
             OfflineLMConfig,
+            OfflineMadladModelConfig,
             OfflineMedAsrCtcModelConfig,
             OfflineModelConfig,
             OfflineMoonshineModelConfig,
@@ -388,6 +392,8 @@ mod serde_tests {
             OfflineSpeechDenoiserVoxLockModelConfig,
             OfflineTdnnModelConfig,
             OfflineTransducerModelConfig,
+            OfflineTranslatorConfig,
+            OfflineTranslatorModelConfig,
             OfflineTtsConfig,
             OfflineTtsKittenModelConfig,
             OfflineTtsKokoroModelConfig,

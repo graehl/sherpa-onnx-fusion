@@ -32,6 +32,7 @@
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/offline-source-separation.h"
 #include "sherpa-onnx/csrc/offline-speech-denoiser.h"
+#include "sherpa-onnx/csrc/offline-translator.h"
 #include "sherpa-onnx/csrc/online-punctuation.h"
 #include "sherpa-onnx/csrc/online-recognizer.h"
 #include "sherpa-onnx/csrc/online-speech-denoiser.h"
@@ -4723,3 +4724,110 @@ SherpaOnnxForcedAligner *SherpaOnnxCreateForcedAlignerOHOS(
   return ans;
 }
 #endif
+
+// ============================================================
+// For offline machine translation
+// ============================================================
+
+struct SherpaOnnxOfflineTranslator {
+  std::unique_ptr<sherpa_onnx::OfflineTranslator> impl;
+};
+
+static sherpa_onnx::OfflineTranslatorConfig GetOfflineTranslatorConfig(
+    const SherpaOnnxOfflineTranslatorConfig *config) {
+  sherpa_onnx::OfflineTranslatorConfig c;
+  c.model.madlad.encoder = SHERPA_ONNX_OR(config->model.madlad.encoder, "");
+  c.model.madlad.decoder = SHERPA_ONNX_OR(config->model.madlad.decoder, "");
+  c.model.madlad.tokenizer = SHERPA_ONNX_OR(config->model.madlad.tokenizer, "");
+  if (config->model.madlad.max_new_tokens > 0) {
+    c.model.madlad.max_new_tokens = config->model.madlad.max_new_tokens;
+  }
+
+  c.model.gemma.model = SHERPA_ONNX_OR(config->model.gemma.model, "");
+  c.model.gemma.litert_lm_lib =
+      SHERPA_ONNX_OR(config->model.gemma.litert_lm_lib, "");
+  std::string backend = SHERPA_ONNX_OR(config->model.gemma.backend, "cpu");
+  if (!backend.empty()) {
+    c.model.gemma.backend = backend;
+  }
+  c.model.gemma.dispatch_dir =
+      SHERPA_ONNX_OR(config->model.gemma.dispatch_dir, "");
+  if (config->model.gemma.max_num_tokens > 0) {
+    c.model.gemma.max_num_tokens = config->model.gemma.max_num_tokens;
+  }
+  if (config->model.gemma.max_new_tokens > 0) {
+    c.model.gemma.max_new_tokens = config->model.gemma.max_new_tokens;
+  }
+  if (config->model.gemma.top_k > 0) {
+    c.model.gemma.top_k = config->model.gemma.top_k;
+  }
+  if (config->model.gemma.top_p > 0.0f) {
+    c.model.gemma.top_p = config->model.gemma.top_p;
+  }
+  if (config->model.gemma.temperature >= 0.0f) {
+    c.model.gemma.temperature = config->model.gemma.temperature;
+  }
+  c.model.gemma.enable_thinking = config->model.gemma.enable_thinking != 0;
+  c.model.gemma.prompt_template =
+      SHERPA_ONNX_OR(config->model.gemma.prompt_template, "");
+
+  c.model.num_threads =
+      config->model.num_threads > 0 ? config->model.num_threads : 4;
+  c.model.debug = config->model.debug != 0;
+  c.model.provider = SHERPA_ONNX_OR(config->model.provider, "cpu");
+  if (c.model.provider.empty()) {
+    c.model.provider = "cpu";
+  }
+
+  if (config->model.debug) {
+    SHERPA_ONNX_LOGE("%s\n", c.ToString().c_str());
+  }
+
+  return c;
+}
+
+const SherpaOnnxOfflineTranslator *SherpaOnnxCreateOfflineTranslator(
+    const SherpaOnnxOfflineTranslatorConfig *config) {
+  if (!config) {
+    SHERPA_ONNX_LOGE("SherpaOnnxCreateOfflineTranslator: config is NULL");
+    return nullptr;
+  }
+  auto c = GetOfflineTranslatorConfig(config);
+  if (!c.Validate()) {
+    SHERPA_ONNX_LOGE("Errors in offline translator config!");
+    return nullptr;
+  }
+
+  auto p = new SherpaOnnxOfflineTranslator;
+  try {
+    p->impl = std::make_unique<sherpa_onnx::OfflineTranslator>(c);
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("Failed to create OfflineTranslator: %s", e.what());
+    delete p;
+    return nullptr;
+  }
+  return p;
+}
+
+void SherpaOnnxDestroyOfflineTranslator(
+    const SherpaOnnxOfflineTranslator *translator) {
+  delete translator;
+}
+
+const char *SherpaOnnxOfflineTranslatorTranslate(
+    const SherpaOnnxOfflineTranslator *translator, const char *text,
+    const char *src_lang, const char *tgt_lang) {
+  if (!translator || !translator->impl || !text || !tgt_lang) {
+    return nullptr;
+  }
+  try {
+    std::string out =
+        translator->impl->Translate(text, src_lang ? src_lang : "", tgt_lang);
+    return CopyString(out);
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("OfflineTranslatorTranslate failed: %s", e.what());
+    return nullptr;
+  }
+}
+
+void SherpaOnnxOfflineTranslatorFreeText(const char *text) { delete[] text; }

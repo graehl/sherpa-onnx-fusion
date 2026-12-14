@@ -2007,4 +2007,58 @@ ForcedAlignmentResult ForcedAligner::Compute(const OfflineStream &stream,
   return ans;
 }
 
+// ============================================================================
+// Offline Machine Translation
+// ============================================================================
+
+OfflineTranslator OfflineTranslator::Create(
+    const OfflineTranslatorConfig &config) {
+  struct SherpaOnnxOfflineTranslatorConfig c;
+  memset(&c, 0, sizeof(c));
+
+  c.model.madlad.encoder = config.model.madlad.encoder.c_str();
+  c.model.madlad.decoder = config.model.madlad.decoder.c_str();
+  c.model.madlad.tokenizer = config.model.madlad.tokenizer.c_str();
+  c.model.madlad.max_new_tokens = config.model.madlad.max_new_tokens;
+
+  c.model.gemma.model = config.model.gemma.model.c_str();
+  c.model.gemma.litert_lm_lib = config.model.gemma.litert_lm_lib.c_str();
+  c.model.gemma.backend = config.model.gemma.backend.c_str();
+  c.model.gemma.dispatch_dir = config.model.gemma.dispatch_dir.c_str();
+  c.model.gemma.max_num_tokens = config.model.gemma.max_num_tokens;
+  c.model.gemma.max_new_tokens = config.model.gemma.max_new_tokens;
+  c.model.gemma.top_k = config.model.gemma.top_k;
+  c.model.gemma.top_p = config.model.gemma.top_p;
+  c.model.gemma.temperature = config.model.gemma.temperature;
+  c.model.gemma.enable_thinking = config.model.gemma.enable_thinking ? 1 : 0;
+  c.model.gemma.prompt_template = config.model.gemma.prompt_template.c_str();
+
+  c.model.num_threads = config.model.num_threads;
+  c.model.debug = config.model.debug ? 1 : 0;
+  c.model.provider = config.model.provider.c_str();
+
+  const SherpaOnnxOfflineTranslator *p = SherpaOnnxCreateOfflineTranslator(&c);
+  return OfflineTranslator(p);
+}
+
+OfflineTranslator::OfflineTranslator(const SherpaOnnxOfflineTranslator *p)
+    : MoveOnly<OfflineTranslator, SherpaOnnxOfflineTranslator>(p) {}
+
+void OfflineTranslator::Destroy(const SherpaOnnxOfflineTranslator *p) const {
+  SherpaOnnxDestroyOfflineTranslator(p);
+}
+
+std::string OfflineTranslator::Translate(const std::string &text,
+                                         const std::string &src_lang,
+                                         const std::string &tgt_lang) const {
+  const char *r = SherpaOnnxOfflineTranslatorTranslate(
+      p_, text.c_str(), src_lang.c_str(), tgt_lang.c_str());
+  if (!r) {
+    return {};
+  }
+  std::string ans(r);
+  SherpaOnnxOfflineTranslatorFreeText(r);
+  return ans;
+}
+
 }  // namespace sherpa_onnx::cxx

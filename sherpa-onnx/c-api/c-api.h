@@ -5989,6 +5989,110 @@ SHERPA_ONNX_API const char *SherpaOfflineDiacritizationAddDiacritics(
  */
 SHERPA_ONNX_API void SherpaOfflineDiacritizationFreeText(const char *text);
 
+// ============================================================
+// For offline machine translation (MADLAD-400 ONNX / Gemma 4 LiteRT-LM)
+// ============================================================
+
+/** @brief Configuration for a MADLAD-400 ONNX translation model. */
+typedef struct SherpaOnnxOfflineMadladModelConfig {
+  /** Path to encoder.onnx. */
+  const char *encoder;
+  /** Path to decoder_with_past.onnx. */
+  const char *decoder;
+  /** Path to Hugging Face tokenizer.json. */
+  const char *tokenizer;
+  /** Maximum number of generated tokens (0 uses default 256). */
+  int32_t max_new_tokens;
+} SherpaOnnxOfflineMadladModelConfig;
+
+/** @brief Configuration for a Gemma 4 E2B/E4B LiteRT-LM translation model. */
+typedef struct SherpaOnnxOfflineGemmaMtModelConfig {
+  /** Path to .litertlm model bundle. */
+  const char *model;
+  /** Optional path to liblitert-lm.so. */
+  const char *litert_lm_lib;
+  /** LiteRT-LM backend: "cpu", "gpu", or "npu" (NULL/empty -> "cpu"). */
+  const char *backend;
+  /** Optional LiteRT dispatch library directory for NPU/GPU. */
+  const char *dispatch_dir;
+  /** Maximum total context tokens (0 uses default 1024). */
+  int32_t max_num_tokens;
+  /** Maximum generated tokens (0 uses default 256). */
+  int32_t max_new_tokens;
+  /** Top-k sampling parameter (0 uses default 1 = greedy). */
+  int32_t top_k;
+  /** Top-p sampling parameter (<=0 uses default 0.95). */
+  float top_p;
+  /** Sampling temperature (<0 uses default 0.0 = greedy). */
+  float temperature;
+  /** Non-zero to enable Gemma 4 thinking mode (0 = disabled, default for MT).
+   */
+  int32_t enable_thinking;
+  /** Optional MT prompt template ({src_lang}, {tgt_lang}, {src_name},
+   * {tgt_name}, {text}). */
+  const char *prompt_template;
+} SherpaOnnxOfflineGemmaMtModelConfig;
+
+/** @brief Model configuration for offline machine translation. */
+typedef struct SherpaOnnxOfflineTranslatorModelConfig {
+  SherpaOnnxOfflineMadladModelConfig madlad;
+  SherpaOnnxOfflineGemmaMtModelConfig gemma;
+  /** Number of inference threads (<=0 uses default 4). */
+  int32_t num_threads;
+  /** Non-zero to enable verbose debug logging. */
+  int32_t debug;
+  /** ONNX Runtime execution provider such as "cpu" or "cuda". */
+  const char *provider;
+} SherpaOnnxOfflineTranslatorModelConfig;
+
+/** @brief Top-level configuration for offline machine translation. */
+typedef struct SherpaOnnxOfflineTranslatorConfig {
+  SherpaOnnxOfflineTranslatorModelConfig model;
+} SherpaOnnxOfflineTranslatorConfig;
+
+/** @brief Opaque handle to an offline machine translator. */
+typedef struct SherpaOnnxOfflineTranslator SherpaOnnxOfflineTranslator;
+
+/**
+ * @brief Create an offline machine translator.
+ *
+ * @param config Translator configuration.
+ * @return Translator handle, or NULL on error. Free with
+ *         SherpaOnnxDestroyOfflineTranslator().
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineTranslator *
+SherpaOnnxCreateOfflineTranslator(
+    const SherpaOnnxOfflineTranslatorConfig *config);
+
+/**
+ * @brief Destroy an offline machine translator.
+ *
+ * @param translator Handle returned by SherpaOnnxCreateOfflineTranslator().
+ */
+SHERPA_ONNX_API void SherpaOnnxDestroyOfflineTranslator(
+    const SherpaOnnxOfflineTranslator *translator);
+
+/**
+ * @brief Translate text from src_lang to tgt_lang.
+ *
+ * @param translator Handle returned by SherpaOnnxCreateOfflineTranslator().
+ * @param text UTF-8 source text.
+ * @param src_lang Source ISO language code (may be NULL/empty for MADLAD).
+ * @param tgt_lang Target ISO language code (e.g. "fr", "ja", "nb").
+ * @return Newly allocated UTF-8 translation, or NULL on error. Free with
+ *         SherpaOnnxOfflineTranslatorFreeText().
+ */
+SHERPA_ONNX_API const char *SherpaOnnxOfflineTranslatorTranslate(
+    const SherpaOnnxOfflineTranslator *translator, const char *text,
+    const char *src_lang, const char *tgt_lang);
+
+/**
+ * @brief Free a string returned by SherpaOnnxOfflineTranslatorTranslate().
+ *
+ * @param text Pointer returned by SherpaOnnxOfflineTranslatorTranslate().
+ */
+SHERPA_ONNX_API void SherpaOnnxOfflineTranslatorFreeText(const char *text);
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif

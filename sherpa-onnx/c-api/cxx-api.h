@@ -2674,6 +2674,65 @@ class SHERPA_ONNX_API OfflineDiacritization
   explicit OfflineDiacritization(const SherpaOnnxOfflineDiacritization *diacrt);
 };
 
+// ============================================================================
+// Offline Machine Translation
+// ============================================================================
+
+/** @brief Configuration for MADLAD-400 ONNX translation. */
+struct OfflineMadladModelConfig {
+  std::string encoder;
+  std::string decoder;
+  std::string tokenizer;
+  int32_t max_new_tokens = 256;
+};
+
+/** @brief Configuration for Gemma 4 E2B/E4B LiteRT-LM translation. */
+struct OfflineGemmaMtModelConfig {
+  std::string model;
+  std::string litert_lm_lib;
+  std::string backend = "cpu";
+  std::string dispatch_dir;
+  int32_t max_num_tokens = 1024;
+  int32_t max_new_tokens = 256;
+  int32_t top_k = 1;
+  float top_p = 0.95f;
+  float temperature = 0.0f;
+  bool enable_thinking = false;
+  std::string prompt_template;
+};
+
+/** @brief Model configuration for offline machine translation. */
+struct OfflineTranslatorModelConfig {
+  OfflineMadladModelConfig madlad;
+  OfflineGemmaMtModelConfig gemma;
+  int32_t num_threads = 4;
+  bool debug = false;
+  std::string provider = "cpu";
+};
+
+/** @brief Configuration for offline machine translation. */
+struct OfflineTranslatorConfig {
+  OfflineTranslatorModelConfig model;
+};
+
+/** @brief RAII wrapper for offline machine translation. */
+class SHERPA_ONNX_API OfflineTranslator
+    : public MoveOnly<OfflineTranslator, SherpaOnnxOfflineTranslator> {
+ public:
+  /** @brief Create an offline translator. */
+  static OfflineTranslator Create(const OfflineTranslatorConfig &config);
+
+  /** @brief Destroy the wrapped C handle. */
+  void Destroy(const SherpaOnnxOfflineTranslator *translator) const;
+
+  /** @brief Translate text from src_lang to tgt_lang. */
+  std::string Translate(const std::string &text, const std::string &src_lang,
+                        const std::string &tgt_lang) const;
+
+ private:
+  explicit OfflineTranslator(const SherpaOnnxOfflineTranslator *translator);
+};
+
 }  // namespace sherpa_onnx::cxx
 
 #endif  // SHERPA_ONNX_C_API_CXX_API_H_
