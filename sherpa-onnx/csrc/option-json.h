@@ -22,10 +22,6 @@ namespace sherpa_onnx {
 bool ApplyJsonOptions(const std::string &json_text, ParseOptions *po,
                       std::string *error);
 
-// Returns true when `spec` starts with '{' after optional ASCII whitespace,
-// indicating inline JSON object text rather than a filesystem path.
-bool IsInlineJsonObject(const std::string &spec);
-
 // Registers --name=<file|json>: reads a JSON file (or inline JSON object when
 // IsInlineJsonObject(value) is true) and applies it as ApplyJsonOptions does,
 // at that option's position among the command-line options. A problem with the

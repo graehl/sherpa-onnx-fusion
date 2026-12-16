@@ -62,6 +62,32 @@ std::ifstream OpenInputFile(const std::string &filename,
 std::ofstream OpenOutputFile(const std::string &filename,
                              std::ios_base::openmode mode = std::ios_base::out);
 
+/** Return true when `spec` starts with '{' after optional ASCII whitespace
+ * (' ', '\t', '\r', '\n'), indicating inline JSON object text rather than a
+ * filesystem path. Callers that accept either a JSON config filename or an
+ * inline JSON object (e.g. --presentation-config, --fusion-config) use this
+ * convention so file-less configs do not need a separate option.
+ */
+bool IsInlineJsonObject(const std::string &spec);
+
+/** Load raw JSON text from either an inline JSON object or a file on disk.
+ *
+ * - If IsInlineJsonObject(spec) is true, copies `spec` into `*json_text` and
+ *   sets `*base_dir` (when non-null) to "." so relative asset paths resolve
+ *   against the current working directory.
+ * - Otherwise opens `spec` in binary mode via OpenInputFile(), reads its full
+ *   contents into `*json_text`, and sets `*base_dir` (when non-null) to the
+ *   directory portion of `spec` (supporting both '/' and '\', or "." when
+ *   `spec` has no directory separator).
+ * - Does not parse or validate JSON syntax so callers can apply their own
+ *   parser (e.g. duplicate-key rejection vs standard nlohmann::json::parse).
+ * - On file-open failure returns false and writes a diagnostic into `*error`
+ *   (when non-null); `*json_text` is left unmodified.
+ */
+bool ReadJsonFileOrInline(const std::string &spec, std::string *json_text,
+                          std::string *base_dir = nullptr,
+                          std::string *error = nullptr);
+
 }  // namespace sherpa_onnx
 
 #endif  // SHERPA_ONNX_CSRC_FILE_UTILS_H_

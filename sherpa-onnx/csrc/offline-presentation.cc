@@ -1554,18 +1554,9 @@ void OfflinePresentationConfig::RegisterStandalone(ParseOptions *po) {
   po->Register("debug", &debug, "Print parsed presentation config info.");
 }
 
-namespace {
-
-bool IsInlineJson(const std::string &s) {
-  const size_t pos = s.find_first_not_of(" \t\r\n");
-  return pos != std::string::npos && s[pos] == '{';
-}
-
-}  // namespace
-
 bool OfflinePresentationConfig::Validate() const {
   if (config_path.empty()) return true;
-  if (!IsInlineJson(config_path) && !FileExists(config_path)) {
+  if (!IsInlineJsonObject(config_path) && !FileExists(config_path)) {
     SHERPA_ONNX_LOGE("presentation config '%s' does not exist",
                      config_path.c_str());
     return false;
@@ -1597,20 +1588,14 @@ class OfflinePresentation::Impl {
   explicit Impl(const OfflinePresentationConfig &config) : config_(config) {
     if (config.config_path.empty()) return;
 
-    nlohmann::json root;
+    std::string json_text;
     std::string base_dir;
-    if (IsInlineJson(config.config_path)) {
-      root = nlohmann::json::parse(config.config_path);
-      base_dir = ".";
-    } else {
-      std::ifstream ifs(config.config_path, std::ios::binary);
-      if (!ifs) {
-        throw std::runtime_error("OfflinePresentation: failed to open " +
-                                 config.config_path);
-      }
-      root = nlohmann::json::parse(ifs);
-      base_dir = DirName(config.config_path);
+    std::string err;
+    if (!ReadJsonFileOrInline(config.config_path, &json_text, &base_dir,
+                              &err)) {
+      throw std::runtime_error("OfflinePresentation: " + err);
     }
+    const nlohmann::json root = nlohmann::json::parse(json_text);
 
     if (root.contains("steps") && root["steps"].is_array()) {
       for (const auto &s : root["steps"]) {

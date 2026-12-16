@@ -5,13 +5,12 @@
 #include "sherpa-onnx/csrc/option-json.h"
 
 #include <exception>
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
 #include "nlohmann/json.hpp"
+#include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
 
 namespace sherpa_onnx {
@@ -118,11 +117,6 @@ bool ApplyJsonOptions(const std::string &json_text, ParseOptions *po,
   return ApplyJsonAt(json, "", po, error);
 }
 
-bool IsInlineJsonObject(const std::string &spec) {
-  const size_t pos = spec.find_first_not_of(" \t\r\n");
-  return pos != std::string::npos && spec[pos] == '{';
-}
-
 void RegisterJsonOptionsFile(ParseOptions *po, const std::string &name,
                              const std::string &doc) {
   std::string usage = "  --" + name + "=<file.json|{...}> : " + doc + "\n";
@@ -134,20 +128,11 @@ void RegisterJsonOptionsFile(ParseOptions *po, const std::string &name,
           return false;
         }
         std::string json_text;
-        if (IsInlineJsonObject(spec)) {
-          json_text = spec;
-        } else {
-          std::ifstream is(spec);
-          if (!is) {
-            SHERPA_ONNX_LOGE("--%s: cannot open '%s'", name.c_str(),
-                             spec.c_str());
-            SHERPA_ONNX_EXIT(-1);
-          }
-          std::ostringstream text;
-          text << is.rdbuf();
-          json_text = text.str();
-        }
         std::string error;
+        if (!ReadJsonFileOrInline(spec, &json_text, nullptr, &error)) {
+          SHERPA_ONNX_LOGE("--%s: %s", name.c_str(), error.c_str());
+          SHERPA_ONNX_EXIT(-1);
+        }
         if (!ApplyJsonOptions(json_text, po, &error)) {
           SHERPA_ONNX_LOGE("--%s=%s: %s", name.c_str(), spec.c_str(),
                            error.c_str());
