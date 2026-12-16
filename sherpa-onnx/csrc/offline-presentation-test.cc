@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string>
 
+#include "fst/vector-fst.h"
 #include "gtest/gtest.h"
 
 namespace sherpa_onnx {
@@ -319,6 +320,50 @@ TEST(OfflinePresentationTest, InlineJsonConfig) {
   OfflinePresentation p(cfg);
   EXPECT_EQ(p.Present("HELLO WORLD. HOW ARE YOU?"),
             "Hello world. How are you?");
+}
+
+TEST(OfflinePresentationTest, BuiltinPostprocessorSteps) {
+  // Build a minimal byte-level OpenFst transducer mapping "ab" -> "XY"
+  // (kaldifst::TextNormalizer uses raw byte labels, 0 = epsilon).
+  fst::StdVectorFst fst;
+  const int s0 = fst.AddState();
+  const int s1 = fst.AddState();
+  const int s2 = fst.AddState();
+  fst.SetStart(s0);
+  fst.SetFinal(s2, fst::StdArc::Weight::One());
+  fst.AddArc(s0, fst::StdArc(static_cast<unsigned char>('a'),
+                             static_cast<unsigned char>('X'),
+                             fst::StdArc::Weight::One(), s1));
+  fst.AddArc(s1, fst::StdArc(static_cast<unsigned char>('b'),
+                             static_cast<unsigned char>('Y'),
+                             fst::StdArc::Weight::One(), s2));
+  const std::string fst_path = ::testing::TempDir() + "test_itn_ab.fst";
+  ASSERT_TRUE(fst.Write(fst_path));
+
+  const std::string cfg =
+      std::string(R"json({"steps":[{"type":"rule_fsts","fsts":[")json") +
+      fst_path + R"json("]}]})json";
+  OfflinePresentation p{OfflinePresentationConfig(cfg)};
+  EXPECT_EQ(p.Present("ab"), "XY");
+  std::remove(fst_path.c_str());
+
+  // Missing-file validation for all four built-in postprocessor step types.
+  EXPECT_THROW(
+      OfflinePresentation{OfflinePresentationConfig(
+          R"json({"steps":[{"type":"rule_fsts","fsts":["/no/such.fst"]}]})json")},
+      std::runtime_error);
+  EXPECT_THROW(
+      OfflinePresentation{OfflinePresentationConfig(
+          R"json({"steps":[{"type":"homophone_replacer","lexicon":"/no/lex","rule_fsts":"/no/r.fst"}]})json")},
+      std::runtime_error);
+  EXPECT_THROW(
+      OfflinePresentation{OfflinePresentationConfig(
+          R"json({"steps":[{"type":"offline_punctuation","ct_transformer":"/no/p.onnx"}]})json")},
+      std::runtime_error);
+  EXPECT_THROW(
+      OfflinePresentation{OfflinePresentationConfig(
+          R"json({"steps":[{"type":"offline_diacritization","catt_encoder":"/no/e.onnx","catt_decoder":"/no/d.onnx"}]})json")},
+      std::runtime_error);
 }
 
 }  // namespace sherpa_onnx

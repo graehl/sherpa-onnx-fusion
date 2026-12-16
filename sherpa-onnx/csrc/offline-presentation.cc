@@ -16,10 +16,16 @@
 #include <utility>
 #include <vector>
 
+#include "fst/extensions/far/far.h"
+#include "kaldifst/csrc/kaldi-fst-io.h"
+#include "kaldifst/csrc/text-normalizer.h"
 #include "nlohmann/json.hpp"
 #include "onnxruntime_cxx_api.h"  // NOLINT
 #include "sherpa-onnx/csrc/file-utils.h"
+#include "sherpa-onnx/csrc/homophone-replacer.h"
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/offline-diacritization.h"
+#include "sherpa-onnx/csrc/offline-punctuation.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
@@ -1476,13 +1482,86 @@ struct PipelineStep {
     kRules,
     kStyleGate,
     kTagger,
+    kRuleFsts,
+    kHomophoneReplacer,
+    kOfflinePunctuation,
+    kOfflineDiacritization,
   };
 
   Kind kind = Kind::kRules;
   std::vector<RuleOp> rules;
   bool style_gate_use_initial = true;
   std::unique_ptr<OnnxPresentationTagger> tagger;
+  std::vector<std::unique_ptr<kaldifst::TextNormalizer>> itn_list;
+  std::unique_ptr<HomophoneReplacer> hr;
+  std::unique_ptr<OfflinePunctuation> punct;
+  std::unique_ptr<OfflineDiacritization> diacrit;
 };
+
+std::vector<std::string> ParsePathList(const nlohmann::json &j,
+                                       const std::string &key,
+                                       const std::string &base_dir) {
+  std::vector<std::string> out;
+  if (!j.contains(key)) return out;
+  const auto &v = j.at(key);
+  if (v.is_string()) {
+    std::vector<std::string> parts;
+    SplitStringToVector(v.get<std::string>(), ",", false, &parts);
+    for (const auto &p : parts) {
+      if (!p.empty()) out.push_back(ResolveRelativePath(base_dir, p));
+    }
+  } else if (v.is_array()) {
+    for (const auto &item : v) {
+      const std::string p = item.get<std::string>();
+      if (!p.empty()) out.push_back(ResolveRelativePath(base_dir, p));
+    }
+  } else {
+    throw std::runtime_error("OfflinePresentation: '" + key +
+                             "' must be a string or array of strings");
+  }
+  return out;
+}
+
+void ApplyNonTaggerStep(const PipelineStep &step, PipelineState *st) {
+  switch (step.kind) {
+    case PipelineStep::Kind::kRules:
+      for (const auto &rule : step.rules) {
+        rule.Apply(st);
+      }
+      break;
+    case PipelineStep::Kind::kStyleGate: {
+      TranscriptStyle s = step.style_gate_use_initial
+                              ? (st->EnsureInitialStyle(), st->initial_style)
+                              : ClassifyTranscriptStyle(st->text);
+      if (s.Formatted()) {
+        st->stopped = true;
+      }
+      break;
+    }
+    case PipelineStep::Kind::kRuleFsts:
+      for (const auto &itn : step.itn_list) {
+        st->text = itn->Normalize(st->text);
+      }
+      break;
+    case PipelineStep::Kind::kHomophoneReplacer:
+      if (step.hr) {
+        st->text = step.hr->Apply(st->text);
+      }
+      break;
+    case PipelineStep::Kind::kOfflinePunctuation:
+      if (step.punct) {
+        st->text = step.punct->AddPunctuation(st->text);
+      }
+      break;
+    case PipelineStep::Kind::kOfflineDiacritization:
+      if (step.diacrit) {
+        st->text = step.diacrit->AddDiacritics(st->text);
+      }
+      break;
+    case PipelineStep::Kind::kTagger:
+      break;
+  }
+}
 
 }  // namespace
 
@@ -1644,26 +1723,12 @@ class OfflinePresentation::Impl {
 
     for (const auto &step : steps_) {
       if (st.stopped) break;
-      switch (step.kind) {
-        case PipelineStep::Kind::kRules:
-          for (const auto &rule : step.rules) {
-            rule.Apply(&st);
-          }
-          break;
-        case PipelineStep::Kind::kStyleGate: {
-          TranscriptStyle s = step.style_gate_use_initial
-                                  ? (st.EnsureInitialStyle(), st.initial_style)
-                                  : ClassifyTranscriptStyle(st.text);
-          if (s.Formatted()) {
-            st.stopped = true;
-          }
-          break;
+      if (step.kind == PipelineStep::Kind::kTagger) {
+        if (step.tagger) {
+          st.text = step.tagger->Run(st.text, st.asr_tokens);
         }
-        case PipelineStep::Kind::kTagger:
-          if (step.tagger) {
-            st.text = step.tagger->Run(st.text, st.asr_tokens);
-          }
-          break;
+      } else {
+        ApplyNonTaggerStep(step, &st);
       }
     }
     return st.text;
@@ -1682,28 +1747,16 @@ class OfflinePresentation::Impl {
 
     for (const auto &step : steps_) {
       if (st.stopped) break;
-      switch (step.kind) {
-        case PipelineStep::Kind::kRules:
-          for (const auto &rule : step.rules) {
-            rule.Apply(&st);
-          }
-          break;
-        case PipelineStep::Kind::kStyleGate: {
-          TranscriptStyle s = step.style_gate_use_initial
-                                  ? (st.EnsureInitialStyle(), st.initial_style)
-                                  : ClassifyTranscriptStyle(st.text);
-          if (s.Formatted()) {
-            st.stopped = true;
-            res.skipped_by_gate = true;
-          }
-          break;
+      if (step.kind == PipelineStep::Kind::kTagger) {
+        if (step.tagger) {
+          step.tagger->Tokenize(st.text, st.asr_tokens, &res);
+          return res;
         }
-        case PipelineStep::Kind::kTagger:
-          if (step.tagger) {
-            step.tagger->Tokenize(st.text, st.asr_tokens, &res);
-            return res;
-          }
-          break;
+      } else {
+        ApplyNonTaggerStep(step, &st);
+        if (st.stopped) {
+          res.skipped_by_gate = true;
+        }
       }
     }
     res.text = st.text;
@@ -1730,6 +1783,107 @@ class OfflinePresentation::Impl {
       step.kind = PipelineStep::Kind::kTagger;
       step.tagger = std::make_unique<OnnxPresentationTagger>(
           s, base_dir, config_.num_threads, config_.provider);
+    } else if (type == "rule_fsts") {
+      step.kind = PipelineStep::Kind::kRuleFsts;
+      const auto fsts = ParsePathList(s, "fsts", base_dir);
+      const auto fars = ParsePathList(s, "fars", base_dir);
+      if (fsts.empty() && fars.empty()) {
+        throw std::runtime_error(
+            "OfflinePresentation: rule_fsts step requires 'fsts' or 'fars'");
+      }
+      for (const auto &f : fsts) {
+        if (!FileExists(f)) {
+          throw std::runtime_error(
+              "OfflinePresentation: rule_fsts file not found: " + f);
+        }
+        step.itn_list.push_back(std::make_unique<kaldifst::TextNormalizer>(f));
+      }
+      for (const auto &f : fars) {
+        if (!FileExists(f)) {
+          throw std::runtime_error(
+              "OfflinePresentation: rule_fars file not found: " + f);
+        }
+        std::unique_ptr<fst::FarReader<fst::StdArc>> reader(
+            fst::FarReader<fst::StdArc>::Open(f));
+        if (!reader) {
+          throw std::runtime_error(
+              "OfflinePresentation: failed to open FAR archive: " + f);
+        }
+        for (; !reader->Done(); reader->Next()) {
+          std::unique_ptr<fst::StdConstFst> r(
+              fst::CastOrConvertToConstFst(reader->GetFst()->Copy()));
+          step.itn_list.push_back(
+              std::make_unique<kaldifst::TextNormalizer>(std::move(r)));
+        }
+      }
+    } else if (type == "homophone_replacer") {
+      step.kind = PipelineStep::Kind::kHomophoneReplacer;
+      const std::string lex =
+          ResolveRelativePath(base_dir, s.at("lexicon").get<std::string>());
+      const auto fsts = ParsePathList(s, "rule_fsts", base_dir);
+      if (lex.empty() || !FileExists(lex)) {
+        throw std::runtime_error(
+            "OfflinePresentation: homophone_replacer lexicon not found: " +
+            lex);
+      }
+      if (fsts.empty()) {
+        throw std::runtime_error(
+            "OfflinePresentation: homophone_replacer requires 'rule_fsts'");
+      }
+      std::string joined_fsts;
+      for (size_t i = 0; i < fsts.size(); ++i) {
+        if (!FileExists(fsts[i])) {
+          throw std::runtime_error(
+              "OfflinePresentation: homophone_replacer fst not found: " +
+              fsts[i]);
+        }
+        if (i > 0) joined_fsts.push_back(',');
+        joined_fsts.append(fsts[i]);
+      }
+      HomophoneReplacerConfig hr_cfg("", lex, joined_fsts, config_.debug);
+      step.hr = std::make_unique<HomophoneReplacer>(hr_cfg);
+    } else if (type == "offline_punctuation") {
+      step.kind = PipelineStep::Kind::kOfflinePunctuation;
+      std::string model = s.value("ct_transformer", s.value("model", ""));
+      if (model.empty()) {
+        throw std::runtime_error(
+            "OfflinePresentation: offline_punctuation requires "
+            "'ct_transformer' (or 'model')");
+      }
+      model = ResolveRelativePath(base_dir, model);
+      if (!FileExists(model)) {
+        throw std::runtime_error(
+            "OfflinePresentation: offline_punctuation model not found: " +
+            model);
+      }
+      OfflinePunctuationConfig pcfg;
+      pcfg.model.ct_transformer = model;
+      pcfg.model.num_threads = s.value("num_threads", config_.num_threads);
+      pcfg.model.provider = s.value("provider", config_.provider);
+      pcfg.model.debug = config_.debug;
+      step.punct = std::make_unique<OfflinePunctuation>(pcfg);
+    } else if (type == "offline_diacritization") {
+      step.kind = PipelineStep::Kind::kOfflineDiacritization;
+      std::string enc = s.value("catt_encoder", "");
+      std::string dec = s.value("catt_decoder", "");
+      if (enc.empty() || dec.empty()) {
+        throw std::runtime_error(
+            "OfflinePresentation: offline_diacritization requires "
+            "'catt_encoder' and 'catt_decoder'");
+      }
+      enc = ResolveRelativePath(base_dir, enc);
+      dec = ResolveRelativePath(base_dir, dec);
+      if (!FileExists(enc) || !FileExists(dec)) {
+        throw std::runtime_error(
+            "OfflinePresentation: offline_diacritization model not found");
+      }
+      OfflineDiacritizationConfig dcfg;
+      dcfg.model.catt_encoder = enc;
+      dcfg.model.catt_decoder = dec;
+      dcfg.model.num_threads = s.value("num_threads", config_.num_threads);
+      dcfg.model.provider = s.value("provider", config_.provider);
+      dcfg.model.debug = config_.debug;
+      step.diacrit = std::make_unique<OfflineDiacritization>(dcfg);
     } else {
       throw std::runtime_error("OfflinePresentation: unknown step type '" +
                                type + "'");
