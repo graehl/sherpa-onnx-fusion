@@ -4375,6 +4375,58 @@ SHERPA_ONNX_API const char *SherpaOfflinePunctuationAddPunct(
  */
 SHERPA_ONNX_API void SherpaOfflinePunctuationFreeText(const char *text);
 
+/** @brief Configuration for declarative offline presentation restoration. */
+typedef struct SherpaOnnxOfflinePresentationConfig {
+  /** Path to declarative presentation JSON config (e.g. `present.json`). */
+  const char *config_path;
+  /** Number of inference threads for optional ONNX tagger. */
+  int32_t num_threads;
+  /** Execution provider such as `"cpu"`. */
+  const char *provider;
+  /** Non-zero to print debug information. */
+  int32_t debug;
+} SherpaOnnxOfflinePresentationConfig;
+
+/** @brief Opaque offline presentation processor handle. */
+typedef struct SherpaOnnxOfflinePresentation SherpaOnnxOfflinePresentation;
+
+/**
+ * @brief Create an offline presentation processor.
+ *
+ * @param config Offline presentation configuration.
+ * @return A newly allocated presentation processor on success, or NULL on
+ *         error. Free it with SherpaOnnxDestroyOfflinePresentation().
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflinePresentation *
+SherpaOnnxCreateOfflinePresentation(
+    const SherpaOnnxOfflinePresentationConfig *config);
+
+/**
+ * @brief Destroy an offline presentation processor.
+ *
+ * @param pres A pointer returned by SherpaOnnxCreateOfflinePresentation().
+ */
+SHERPA_ONNX_API void SherpaOnnxDestroyOfflinePresentation(
+    const SherpaOnnxOfflinePresentation *pres);
+
+/**
+ * @brief Format raw transcript text into presentation-restored display text.
+ *
+ * @param pres A pointer returned by SherpaOnnxCreateOfflinePresentation().
+ * @param text Raw UTF-8 transcript text.
+ * @return A newly allocated UTF-8 string, or NULL on error. Free it with
+ *         SherpaOnnxOfflinePresentationFreeText().
+ */
+SHERPA_ONNX_API const char *SherpaOnnxOfflinePresentationPresent(
+    const SherpaOnnxOfflinePresentation *pres, const char *text);
+
+/**
+ * @brief Free a string returned by SherpaOnnxOfflinePresentationPresent().
+ *
+ * @param text A pointer returned by SherpaOnnxOfflinePresentationPresent().
+ */
+SHERPA_ONNX_API void SherpaOnnxOfflinePresentationFreeText(const char *text);
+
 /**
  * @brief Online punctuation model configuration.
  *

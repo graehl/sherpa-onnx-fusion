@@ -1,3 +1,5 @@
+> Feature and usage guides for developers live under [topics/](topics/) (e.g., [post-ASR presentation restoration](topics/presentation.md)).
+
 ### Supported functions
 
 |Speech recognition| [Speech synthesis][tts-url] | [Source separation][ss-url] |

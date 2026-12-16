@@ -203,4 +203,34 @@ std::string ResolveAbsolutePath(const std::string &path) {
   }
 }
 
+bool IsInlineJsonObject(const std::string &spec) {
+  const size_t pos = spec.find_first_not_of(" \t\r\n");
+  return pos != std::string::npos && spec[pos] == '{';
+}
+
+bool ReadJsonFileOrInline(const std::string &spec, std::string *json_text,
+                          std::string *base_dir, std::string *error) {
+  if (IsInlineJsonObject(spec)) {
+    *json_text = spec;
+    if (base_dir != nullptr) *base_dir = ".";
+    return true;
+  }
+
+  std::ifstream is = OpenInputFile(spec, std::ios::binary);
+  if (!is) {
+    if (error != nullptr) {
+      *error = "cannot open '" + spec + "'";
+    }
+    return false;
+  }
+  std::ostringstream oss;
+  oss << is.rdbuf();
+  *json_text = oss.str();
+  if (base_dir != nullptr) {
+    const size_t slash = spec.find_last_of("/\\");
+    *base_dir = (slash == std::string::npos) ? "." : spec.substr(0, slash);
+  }
+  return true;
+}
+
 }  // namespace sherpa_onnx

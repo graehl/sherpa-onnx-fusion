@@ -204,6 +204,7 @@ list(APPEND sources
 # punctuation
 list(APPEND sources
   offline-ct-transformer-model.cc
+  offline-presentation.cc
   offline-punctuation-impl.cc
   offline-punctuation-model-config.cc
   offline-punctuation.cc
@@ -527,6 +528,7 @@ if(SHERPA_ONNX_ENABLE_BINARY)
   add_executable(sherpa-onnx-offline-diacritization sherpa-onnx-offline-diacritization.cc)
   add_executable(sherpa-onnx-offline-language-identification sherpa-onnx-offline-language-identification.cc)
   add_executable(sherpa-onnx-offline-parallel sherpa-onnx-offline-parallel.cc)
+  add_executable(sherpa-onnx-offline-present sherpa-onnx-offline-present.cc)
   add_executable(sherpa-onnx-offline-punctuation sherpa-onnx-offline-punctuation.cc)
   add_executable(sherpa-onnx-offline-source-separation sherpa-onnx-offline-source-separation.cc)
   add_executable(sherpa-onnx-online-denoiser sherpa-onnx-online-denoiser.cc)
@@ -555,6 +557,7 @@ if(SHERPA_ONNX_ENABLE_BINARY)
     sherpa-onnx-offline-diacritization
     sherpa-onnx-offline-language-identification
     sherpa-onnx-offline-parallel
+    sherpa-onnx-offline-present
     sherpa-onnx-offline-punctuation
     sherpa-onnx-offline-source-separation
     sherpa-onnx-online-denoiser
@@ -855,6 +858,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     lfr-test.cc
     math-test.cc
     offline-ctc-fst-decoder-config-test.cc
+    offline-presentation-test.cc
     offline-recognizer-canary-impl-test.cc
     offline-recognizer-cohere-transcribe-impl-test.cc
     offline-recognizer-ctc-impl-test.cc

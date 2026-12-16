@@ -638,6 +638,10 @@ std::string OfflineRecognitionResult::AsJsonString() const {
     os << "]";
   }
 
+  if (!display_text.empty()) {
+    os << ", \"display_text\": " << QuoteJsonString(display_text);
+  }
+
   os << "}";
 
   return os.str();
