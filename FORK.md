@@ -92,8 +92,12 @@ and TDT, § Matching the existing decoders).
   the best.
 - Scorers fused during the search, several at once with independent
   weights: a KenLM character n-gram (`-DSHERPA_ONNX_ENABLE_KENLM=ON`, off by
-  default because KenLM is LGPL) and an ONNX LSTM or GRU over characters or
-  ASR-tokens, configured on the command line
+  default because KenLM is LGPL), an ONNX LSTM/GRU/GLA over characters or
+  ASR-tokens (`onnx-rnn`, `onnx-kv`), and a 2-state Viterbi code-switch
+  composite scorer (`--scorer.type=code-switch`, wrapping a primary and
+  secondary scorer with enter/exit transition penalties, BOS reset on entry,
+  and lazy secondary-state pruning across CTC, transducer/TDT, and AED
+  searches), configured on the command line
   (`--scorer.type=kenlm --scorer.model=lm.bin`, or `--scorer.N.<option>` for
   several) or from a JSON file
   ([option collections](topics/json-option-collections.md)).

@@ -182,6 +182,7 @@ set(sources
   provider-config.cc
   provider.cc
   recognizer-options-json.cc
+  code-switch-scorer.cc
   recurrent-lm-scorer.cc
   rescoring-scorer.cc
   scored-prefix-trie.cc
@@ -959,6 +960,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     online-recognizer-transducer-impl-test.cc
     recognizer-result-json-test.cc
     nemo-transducer-prefix-segment-test.cc
+    code-switch-scorer-test.cc
     recurrent-lm-scorer-test.cc
     rescoring-scorer-test.cc
     offline-translator-test.cc

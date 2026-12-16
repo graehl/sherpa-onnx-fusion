@@ -33,6 +33,7 @@ everything is kept in the
 | `kenlm` scorer | `kenlm-scorer.h` | needs `-DSHERPA_ONNX_ENABLE_KENLM=ON` (KenLM is LGPL) |
 | `onnx-rnn` scorer (LSTM or GRU) | `recurrent-lm-scorer.h`, `onnx-recurrent-lm-step.cc` | character or recognizer-token units |
 | `onnx-kv` scorer (transformer LM with a key-value cache) | `onnx-kv-cache-lm-step.h`, over `recurrent-lm-scorer.h` | § Scorer types |
+| `code-switch` composite scorer (2-state Viterbi primary/secondary) | `code-switch-scorer.h`, `code-switch-scorer.cc` | wraps any two same-unit scorers with `enter-cost`, `exit-cost`, BOS reset on entry, and lazy secondary-state pruning; works uniformly across AED, CTC, and transducer/TDT searches |
 | Options and JSON | `fusion-config.h`, `option-collection.h`, `option-json.h` | § Options; [option collections](json-option-collections.md) |
 | Offline CTC recognizer | `offline-ctc-prefix-beam-search-decoder.h` | batch shares scorer calls |
 | w2v-BERT CTC model type | `offline-w2v-bert-ctc-model.h` (`--w2v-bert-ctc`) | upstream's (k2-fsa#4263): rows of two frames joined by the recognizer, `input_lengths` masking padding, log-softmax in the graph from export version 2; the fork also runs older exports (no version: it log-softmaxes; `input_features` alone: one utterance at a time unless `batching_supported` metadata says so, [bulk decoding](bulk-decoding.md)) |

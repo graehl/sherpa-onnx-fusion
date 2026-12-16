@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "sherpa-onnx/csrc/code-switch-scorer.h"
 #include "sherpa-onnx/csrc/recurrent-lm-scorer.h"
 #include "sherpa-onnx/csrc/rescoring-scorer.h"
 #if SHERPA_ONNX_ENABLE_KENLM
@@ -57,6 +58,7 @@ void RegisterBuiltinScorerFactories() {
   std::call_once(once, [] {
     RegisterScorerFactory("onnx-rnn", MakeOnnxRecurrentLmScorerFactory());
     RegisterScorerFactory("onnx-kv", MakeOnnxKvCacheLmScorerFactory());
+    RegisterScorerFactory("code-switch", MakeCodeSwitchScorerFactory());
 #if SHERPA_ONNX_ENABLE_KENLM
     RegisterScorerFactory("kenlm", MakeKenLmScorerFactory());
 #endif
