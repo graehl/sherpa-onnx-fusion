@@ -7,8 +7,9 @@
 
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 #include <vector>
+
+#include "sherpa-onnx/csrc/unigram-tokenizer.h"
 
 namespace sherpa_onnx {
 
@@ -16,8 +17,8 @@ namespace sherpa_onnx {
 // (WhitespaceSplit -> Metaspace('▁', always) -> Viterbi Unigram -> append </s>;
 // decode via Metaspace('▁', always), skipping special tokens).
 //
-// Does NOT apply Unicode NFC/NFD normalization: Main49/Main69 vocabularies are
-// NFC/NFD-closed and Bengali embeddings are NFD-sensitive.
+// Does NOT apply Unicode NFC/NFD or Precompiled normalization: Main49/Main69
+// vocabularies are NFC/NFD-closed and Bengali embeddings are NFD-sensitive.
 class MadladTokenizer {
  public:
   explicit MadladTokenizer(const std::string &tokenizer_json_path);
@@ -32,29 +33,14 @@ class MadladTokenizer {
   std::string Decode(const std::vector<int64_t> &ids) const;
 
   int64_t BosId() const { return bos_id_; }
-  int64_t PadId() const { return pad_id_; }
-  int64_t EosId() const { return eos_id_; }
-  int64_t UnkId() const { return unk_id_; }
-  int64_t VocabSize() const { return static_cast<int64_t>(pieces_.size()); }
+  int64_t PadId() const { return tok_.PadId(); }
+  int64_t EosId() const { return tok_.EosId(); }
+  int64_t UnkId() const { return tok_.UnkId(); }
+  int64_t VocabSize() const { return tok_.VocabSize(); }
 
  private:
-  struct TrieNode {
-    std::unordered_map<uint8_t, int32_t> children;
-    int32_t token_id = -1;
-    float score = 0.0f;
-  };
-
-  void InsertPiece(const std::string &piece, int32_t id, float score);
-  void EncodeWord(const std::string &word, std::vector<int64_t> *out) const;
-
-  std::vector<std::string> pieces_;
-  std::vector<uint8_t> is_special_;
-  std::vector<TrieNode> trie_;
-
+  UnigramTokenizer tok_;
   int64_t bos_id_ = 0;  // T5 decoder_start_token_id = 0
-  int64_t pad_id_ = 1;  // MADLAD pad_token_id = 1 (<s>)
-  int64_t eos_id_ = 2;  // </s>
-  int64_t unk_id_ = 0;  // <unk>
 };
 
 }  // namespace sherpa_onnx
