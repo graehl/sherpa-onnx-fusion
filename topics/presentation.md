@@ -239,6 +239,19 @@ Each `actions[class_id]` object:
 | `suffix` | string | `""` | Text appended after the word (e.g. `","`, `"."`, `"،"`, `"؟"`, `"।"`). |
 | `sentence_end` | bool | `false` | Marks this class as a full stop for chunk re-anchoring on long inputs. |
 
+### Step: Built-in `sherpa-onnx` postprocessors
+
+Existing `sherpa-onnx` postprocessors can also be invoked as composable
+`steps[]` entries (obeying `style_gate` and resolving all paths relative to
+`present.json` or `.` for inline JSON):
+
+| Step `type` | Keys & defaults | Invokes |
+|---|---|---|
+| `rule_fsts` | `fsts` (string or array), `fars` (string or array) | OpenFst ITN (`kaldifst::TextNormalizer`), in listed order. |
+| `homophone_replacer` | `lexicon` (string), `rule_fsts` (string or array) | `HomophoneReplacer::Apply()`. |
+| `offline_punctuation` | `ct_transformer` (alias `model`), `num_threads` *(inherits)*, `provider` *(inherits)* | `OfflinePunctuation::AddPunctuation()`. |
+| `offline_diacritization` | `catt_encoder`, `catt_decoder`, `num_threads` *(inherits)*, `provider` *(inherits)* | `OfflineDiacritization::AddDiacritics()`. |
+
 ### Example: Vietnamese (`present.json`)
 
 ```json
