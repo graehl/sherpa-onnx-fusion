@@ -219,6 +219,7 @@ list(APPEND sources
   offline-diacritization-model-config.cc
   offline-diacritization.cc
   offline-diacritization-impl.cc
+  unigram-tokenizer.cc
 )
 if(SHERPA_ONNX_ENABLE_RKNN)
   list(APPEND sources
@@ -874,6 +875,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     online-recognizer-result-test.cc
     online-recognizer-transducer-impl-test.cc
     recognizer-result-json-test.cc
+    unigram-tokenizer-test.cc
     regex-lang-test.cc
     session-test.cc
     slice-test.cc
