@@ -228,5 +228,22 @@ TEST(OptionJson, FileOptionAppliesInCommandLineOrder) {
   EXPECT_EQ(std::remove(filename.c_str()), 0);
 }
 
+TEST(OptionJson, InlineJsonObjectAppliesInCommandLineOrder) {
+  EXPECT_TRUE(IsInlineJsonObject(R"({"width": 3})"));
+  EXPECT_TRUE(IsInlineJsonObject("  \n\t{\"width\": 3}"));
+  EXPECT_FALSE(IsInlineJsonObject("config.json"));
+  EXPECT_FALSE(IsInlineJsonObject(""));
+
+  Config config;
+  Read({"--width=9",
+        R"(--items-config={"width": 3, "item": [{"name": "x"}, {"name": "y"}]})",
+        "--item.1.name=w"},
+       &config);
+  EXPECT_EQ(config.width, 3);
+  ASSERT_EQ(config.items.size(), 2u);
+  EXPECT_EQ(config.items[0].name, "x");
+  EXPECT_EQ(config.items[1].name, "w");
+}
+
 }  // namespace
 }  // namespace sherpa_onnx

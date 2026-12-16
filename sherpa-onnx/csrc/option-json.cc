@@ -118,27 +118,38 @@ bool ApplyJsonOptions(const std::string &json_text, ParseOptions *po,
   return ApplyJsonAt(json, "", po, error);
 }
 
+bool IsInlineJsonObject(const std::string &spec) {
+  const size_t pos = spec.find_first_not_of(" \t\r\n");
+  return pos != std::string::npos && spec[pos] == '{';
+}
+
 void RegisterJsonOptionsFile(ParseOptions *po, const std::string &name,
                              const std::string &doc) {
-  std::string usage = "  --" + name + "=<file.json> : " + doc + "\n";
+  std::string usage = "  --" + name + "=<file.json|{...}> : " + doc + "\n";
   po->RegisterHandler(
       name,
-      [po, name](const std::string &rest, const std::string &filename,
+      [po, name](const std::string &rest, const std::string &spec,
                  bool /*has_equal_sign*/) {
         if (!rest.empty()) {
           return false;
         }
-        std::ifstream is(filename);
-        if (!is) {
-          SHERPA_ONNX_LOGE("--%s: cannot open '%s'", name.c_str(),
-                           filename.c_str());
-          SHERPA_ONNX_EXIT(-1);
+        std::string json_text;
+        if (IsInlineJsonObject(spec)) {
+          json_text = spec;
+        } else {
+          std::ifstream is(spec);
+          if (!is) {
+            SHERPA_ONNX_LOGE("--%s: cannot open '%s'", name.c_str(),
+                             spec.c_str());
+            SHERPA_ONNX_EXIT(-1);
+          }
+          std::ostringstream text;
+          text << is.rdbuf();
+          json_text = text.str();
         }
-        std::ostringstream text;
-        text << is.rdbuf();
         std::string error;
-        if (!ApplyJsonOptions(text.str(), po, &error)) {
-          SHERPA_ONNX_LOGE("--%s=%s: %s", name.c_str(), filename.c_str(),
+        if (!ApplyJsonOptions(json_text, po, &error)) {
+          SHERPA_ONNX_LOGE("--%s=%s: %s", name.c_str(), spec.c_str(),
                            error.c_str());
           SHERPA_ONNX_EXIT(-1);
         }
