@@ -5997,12 +5997,18 @@ SHERPA_ONNX_API void SherpaOfflineDiacritizationFreeText(const char *text);
 typedef struct SherpaOnnxOfflineMadladModelConfig {
   /** Path to encoder.onnx. */
   const char *encoder;
-  /** Path to decoder_with_past.onnx. */
+  /** Path to decoder_with_past.onnx (or decoder_second_token.onnx). */
   const char *decoder;
   /** Path to Hugging Face tokenizer.json. */
   const char *tokenizer;
   /** Maximum number of generated tokens (0 uses default 256). */
   int32_t max_new_tokens;
+  /** Optional path to second_token_cross.onnx (NULL/empty auto-detects beside
+   * decoder). */
+  const char *second_token_cross;
+  /** Non-zero to disable second-token speculative decoding (0 = enabled by
+   * default when second-token graphs are available). */
+  int32_t disable_draft;
 } SherpaOnnxOfflineMadladModelConfig;
 
 /** @brief Configuration for a Gemma 4 E2B/E4B LiteRT-LM translation model. */

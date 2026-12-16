@@ -18,6 +18,8 @@ pub struct OfflineMadladModelConfig {
     pub decoder: Option<String>,
     pub tokenizer: Option<String>,
     pub max_new_tokens: i32,
+    pub second_token_cross: Option<String>,
+    pub use_draft: bool,
 }
 
 impl Default for OfflineMadladModelConfig {
@@ -27,6 +29,8 @@ impl Default for OfflineMadladModelConfig {
             decoder: None,
             tokenizer: None,
             max_new_tokens: 256,
+            second_token_cross: None,
+            use_draft: true,
         }
     }
 }
@@ -38,6 +42,8 @@ impl OfflineMadladModelConfig {
             decoder: to_c_ptr(&self.decoder, cstrings),
             tokenizer: to_c_ptr(&self.tokenizer, cstrings),
             max_new_tokens: self.max_new_tokens,
+            second_token_cross: to_c_ptr(&self.second_token_cross, cstrings),
+            disable_draft: if self.use_draft { 0 } else { 1 },
         }
     }
 }

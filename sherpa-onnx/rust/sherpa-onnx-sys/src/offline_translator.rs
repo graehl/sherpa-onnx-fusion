@@ -11,6 +11,8 @@ pub struct OfflineMadladModelConfig {
     pub decoder: *const c_char,
     pub tokenizer: *const c_char,
     pub max_new_tokens: i32,
+    pub second_token_cross: *const c_char,
+    pub disable_draft: i32,
 }
 
 #[repr(C)]

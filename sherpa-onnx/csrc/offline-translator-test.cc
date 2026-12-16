@@ -100,4 +100,13 @@ TEST(MadladTokenizerTest, SyntheticUnigramRoundTrip) {
   std::remove(path.c_str());
 }
 
+TEST(OfflineMadladModelConfigTest, DraftDefaultsAndString) {
+  OfflineMadladModelConfig cfg;
+  EXPECT_TRUE(cfg.use_draft);
+  EXPECT_TRUE(cfg.second_token_cross.empty());
+  EXPECT_NE(cfg.ToString().find("use_draft=True"), std::string::npos);
+  cfg.use_draft = false;
+  EXPECT_NE(cfg.ToString().find("use_draft=False"), std::string::npos);
+}
+
 }  // namespace sherpa_onnx

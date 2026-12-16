@@ -2020,6 +2020,9 @@ OfflineTranslator OfflineTranslator::Create(
   c.model.madlad.decoder = config.model.madlad.decoder.c_str();
   c.model.madlad.tokenizer = config.model.madlad.tokenizer.c_str();
   c.model.madlad.max_new_tokens = config.model.madlad.max_new_tokens;
+  c.model.madlad.second_token_cross =
+      config.model.madlad.second_token_cross.c_str();
+  c.model.madlad.disable_draft = config.model.madlad.use_draft ? 0 : 1;
 
   c.model.gemma.model = config.model.gemma.model.c_str();
   c.model.gemma.litert_lm_lib = config.model.gemma.litert_lm_lib.c_str();

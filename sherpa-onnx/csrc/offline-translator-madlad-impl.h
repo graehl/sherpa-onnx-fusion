@@ -31,6 +31,7 @@ class OfflineTranslatorMadladImpl : public OfflineTranslatorImpl {
                         const std::string &tgt_lang) const override;
 
   bool HasTgtLangCond() const { return has_tgt_lang_cond_; }
+  bool HasSecondTokenDraft() const { return has_second_token_; }
 
  private:
   int64_t ResolveTgtLangId(const std::string &tgt_lang) const;
@@ -40,11 +41,12 @@ class OfflineTranslatorMadladImpl : public OfflineTranslatorImpl {
 
   Ort::Env env_;
   Ort::SessionOptions sess_opts_;
-  Ort::AllocatorWithDefaultOptions allocator_;
+  mutable Ort::AllocatorWithDefaultOptions allocator_;
   Ort::MemoryInfo cpu_mem_info_;
 
   std::unique_ptr<Ort::Session> encoder_sess_;
   std::unique_ptr<Ort::Session> decoder_sess_;
+  std::unique_ptr<Ort::Session> second_token_cross_sess_;
 
   std::vector<std::string> enc_input_names_;
   std::vector<const char *> enc_input_names_ptr_;
@@ -56,16 +58,29 @@ class OfflineTranslatorMadladImpl : public OfflineTranslatorImpl {
   std::vector<std::string> dec_output_names_;
   std::vector<const char *> dec_output_names_ptr_;
 
-  // Indices of cross.{i}.{key,value} in encoder outputs, keyed by name.
+  std::vector<std::string> st_cross_input_names_;
+  std::vector<const char *> st_cross_input_names_ptr_;
+  std::vector<std::string> st_cross_output_names_;
+  std::vector<const char *> st_cross_output_names_ptr_;
+
+  // Indices of encoder outputs (cross.{i}.{key,value}, last_hidden_state),
+  // keyed by name.
   std::unordered_map<std::string, size_t> enc_output_index_;
+  // Indices of second_token_cross outputs (second_token.cross.{key,value}),
+  // keyed by name.
+  std::unordered_map<std::string, size_t> st_cross_output_index_;
   // Indices of present.{i}.{key,value} in decoder outputs, keyed by past name.
   std::unordered_map<std::string, size_t> past_to_present_out_index_;
   size_t logits_out_index_ = 0;
+  size_t tokens_out_index_ = 0;
+  size_t accepted_out_index_ = 0;
+  size_t guess_out_index_ = 0;
 
   int64_t num_heads_ = 16;
   int64_t head_dim_ = 128;
 
   bool has_tgt_lang_cond_ = false;
+  bool has_second_token_ = false;
   std::unordered_map<std::string, int64_t> tgt_lang_to_id_;
   mutable std::mutex run_mutex_;
 };

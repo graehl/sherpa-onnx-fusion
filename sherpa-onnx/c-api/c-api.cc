@@ -4742,6 +4742,9 @@ static sherpa_onnx::OfflineTranslatorConfig GetOfflineTranslatorConfig(
   if (config->model.madlad.max_new_tokens > 0) {
     c.model.madlad.max_new_tokens = config->model.madlad.max_new_tokens;
   }
+  c.model.madlad.second_token_cross =
+      SHERPA_ONNX_OR(config->model.madlad.second_token_cross, "");
+  c.model.madlad.use_draft = (config->model.madlad.disable_draft == 0);
 
   c.model.gemma.model = SHERPA_ONNX_OR(config->model.gemma.model, "");
   c.model.gemma.litert_lm_lib =

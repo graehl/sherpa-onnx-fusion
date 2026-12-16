@@ -16,7 +16,8 @@ struct OfflineMadladModelConfig {
   // Path to encoder.onnx (required for MADLAD).
   std::string encoder;
 
-  // Path to decoder_with_past.onnx (required for MADLAD).
+  // Path to decoder_with_past.onnx (or decoder_second_token.onnx) (required
+  // for MADLAD).
   std::string decoder;
 
   // Path to Hugging Face tokenizer.json (required for MADLAD).
@@ -24,6 +25,14 @@ struct OfflineMadladModelConfig {
 
   // Maximum number of generated tokens per translation.
   int32_t max_new_tokens = 256;
+
+  // Optional path to second_token_cross.onnx for speculative second-token
+  // decoding. When empty and use_draft is true, auto-detected beside decoder.
+  std::string second_token_cross;
+
+  // Whether to use second-token verified speculative decoding when a
+  // second-token decoder graph is passed or found beside decoder.onnx.
+  bool use_draft = true;
 
   void Register(ParseOptions *po);
   bool Validate() const;

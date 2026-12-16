@@ -2684,6 +2684,8 @@ struct OfflineMadladModelConfig {
   std::string decoder;
   std::string tokenizer;
   int32_t max_new_tokens = 256;
+  std::string second_token_cross;
+  bool use_draft = true;
 };
 
 /** @brief Configuration for Gemma 4 E2B/E4B LiteRT-LM translation. */

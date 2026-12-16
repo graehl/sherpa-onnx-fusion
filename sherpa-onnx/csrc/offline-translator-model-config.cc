@@ -16,11 +16,18 @@ void OfflineMadladModelConfig::Register(ParseOptions *po) {
   po->Register("madlad-encoder", &encoder,
                "Path to MADLAD-400 encoder.onnx model");
   po->Register("madlad-decoder", &decoder,
-               "Path to MADLAD-400 decoder_with_past.onnx model");
+               "Path to MADLAD-400 decoder_with_past.onnx (or "
+               "decoder_second_token.onnx) model");
   po->Register("madlad-tokenizer", &tokenizer,
                "Path to MADLAD-400 Hugging Face tokenizer.json");
   po->Register("madlad-max-new-tokens", &max_new_tokens,
                "Maximum number of generated tokens for MADLAD-400");
+  po->Register("madlad-second-token-cross", &second_token_cross,
+               "Optional path to MADLAD-400 second_token_cross.onnx "
+               "(auto-detected beside decoder when empty)");
+  po->Register("madlad-use-draft", &use_draft,
+               "Enable second-token verified speculative decoding when "
+               "second-token graphs are available (default true)");
 }
 
 bool OfflineMadladModelConfig::Validate() const {
@@ -43,6 +50,11 @@ bool OfflineMadladModelConfig::Validate() const {
                      tokenizer.c_str());
     return false;
   }
+  if (!second_token_cross.empty() && !FileExists(second_token_cross)) {
+    SHERPA_ONNX_LOGE("--madlad-second-token-cross '%s' does not exist",
+                     second_token_cross.c_str());
+    return false;
+  }
   if (max_new_tokens <= 0) {
     SHERPA_ONNX_LOGE("--madlad-max-new-tokens must be > 0, got %d",
                      max_new_tokens);
@@ -57,7 +69,9 @@ std::string OfflineMadladModelConfig::ToString() const {
      << "encoder=\"" << encoder << "\", "
      << "decoder=\"" << decoder << "\", "
      << "tokenizer=\"" << tokenizer << "\", "
-     << "max_new_tokens=" << max_new_tokens << ")";
+     << "max_new_tokens=" << max_new_tokens << ", "
+     << "second_token_cross=\"" << second_token_cross << "\", "
+     << "use_draft=" << (use_draft ? "True" : "False") << ")";
   return os.str();
 }
 
