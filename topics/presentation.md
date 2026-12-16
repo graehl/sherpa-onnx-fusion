@@ -119,8 +119,11 @@ std::string display = presenter.Present(raw_text);
 
 ## Configuration format (`present.json`)
 
-All relative paths inside `present.json` resolve against the directory
-containing `present.json`. JSON string values are preserved verbatim without
+Pass either a path to a JSON file or an **inline JSON object** (any value whose
+first non-whitespace character is `{`) to `--presentation-config` /
+`OfflinePresentationConfig::config_path`. All relative paths inside
+`present.json` resolve against the directory containing `present.json` (or `.`
+for inline JSON). JSON string values are preserved verbatim without
 implicit normalization so exact codepoint sequences can be matched before NFC.
 
 ### Top-level keys

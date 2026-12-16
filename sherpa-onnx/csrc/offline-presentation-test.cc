@@ -311,4 +311,14 @@ TEST(OfflinePresentationTest, TokenizeForTaggerModes) {
   std::remove(sub_path.c_str());
 }
 
+TEST(OfflinePresentationTest, InlineJsonConfig) {
+  const std::string inline_cfg =
+      R"json({"steps":[{"type":"rules","rules":[{"op":"lowercase_if_all_caps"},{"op":"capitalize_sentences"}]}]})json";
+  OfflinePresentationConfig cfg(inline_cfg);
+  EXPECT_TRUE(cfg.Validate());
+  OfflinePresentation p(cfg);
+  EXPECT_EQ(p.Present("HELLO WORLD. HOW ARE YOU?"),
+            "Hello world. How are you?");
+}
+
 }  // namespace sherpa_onnx
