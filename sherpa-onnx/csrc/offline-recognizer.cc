@@ -32,6 +32,7 @@ void OfflineRecognizerConfig::Register(ParseOptions *po) {
   lm_config.Register(po);
   ctc_fst_decoder_config.Register(po);
   hr.Register(po);
+  presentation.Register(po);
 
   po->Register(
       "decoding-method", &decoding_method,
@@ -141,6 +142,11 @@ static bool ValidateOfflineRecognizerConfig(
     return false;
   }
 
+  if (!config.presentation.config_path.empty() &&
+      !config.presentation.Validate()) {
+    return false;
+  }
+
   return validate_model();
 }
 
@@ -209,7 +215,8 @@ std::string OfflineRecognizerConfig::ToString() const {
   os << "blank_penalty=" << blank_penalty << ", ";
   os << "rule_fsts=\"" << rule_fsts << "\", ";
   os << "rule_fars=\"" << rule_fars << "\", ";
-  os << "hr=" << hr.ToString() << ")";
+  os << "hr=" << hr.ToString() << ", ";
+  os << "presentation=" << presentation.ToString() << ")";
 
   return os.str();
 }
@@ -223,10 +230,17 @@ OfflineRecognizer::OfflineRecognizer(Manager *mgr,
         "Failed to create an OfflineRecognizer from the given config and "
         "resource manager");
   }
+  if (!config.presentation.config_path.empty()) {
+    presentation_ = std::make_unique<OfflinePresentation>(config.presentation);
+  }
 }
 
 OfflineRecognizer::OfflineRecognizer(const OfflineRecognizerConfig &config)
-    : impl_(OfflineRecognizerImpl::Create(config)) {}
+    : impl_(OfflineRecognizerImpl::Create(config)) {
+  if (!config.presentation.config_path.empty()) {
+    presentation_ = std::make_unique<OfflinePresentation>(config.presentation);
+  }
+}
 
 OfflineRecognizer::~OfflineRecognizer() = default;
 
@@ -245,6 +259,9 @@ void OfflineRecognizer::DecodeStreams(OfflineStream **ss, int32_t n) const {
   for (int32_t i = 0; i < n; ++i) {
     auto r = ss[i]->GetResult();
     r.text = RemoveLeadingSpaces(r.text);
+    if (presentation_) {
+      r.display_text = presentation_->Present(r.text, r.tokens);
+    }
     ss[i]->SetResult(r);
   }
 }

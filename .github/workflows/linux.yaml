@@ -585,6 +585,13 @@ jobs:
           .github/scripts/test-offline-punctuation.sh
           du -h -d1 .
 
+      - name: Test offline presentation
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: bash
+        run: |
+          export PATH=$PWD/build/bin:$PATH
+          bash .github/scripts/test-offline-presentation.sh
+
       - name: Test offline diacritization
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         shell: bash

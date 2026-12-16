@@ -26,6 +26,7 @@
 #include "sherpa-onnx/csrc/keyword-spotter.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-diacritization.h"
+#include "sherpa-onnx/csrc/offline-presentation.h"
 #include "sherpa-onnx/csrc/offline-punctuation.h"
 #include "sherpa-onnx/csrc/offline-recognizer.h"
 #include "sherpa-onnx/csrc/offline-source-separation.h"
@@ -2998,6 +2999,61 @@ const char *SherpaOfflinePunctuationAddPunct(
 }
 
 void SherpaOfflinePunctuationFreeText(const char *text) {
+  if (!text) return;
+  delete[] text;
+}
+
+struct SherpaOnnxOfflinePresentation {
+  std::unique_ptr<sherpa_onnx::OfflinePresentation> impl;
+};
+
+const SherpaOnnxOfflinePresentation *SherpaOnnxCreateOfflinePresentation(
+    const SherpaOnnxOfflinePresentationConfig *config) {
+  if (config == nullptr) {
+    return nullptr;
+  }
+
+  sherpa_onnx::OfflinePresentationConfig c;
+  c.config_path = SHERPA_ONNX_OR(config->config_path, "");
+  c.num_threads = config->num_threads > 0 ? config->num_threads : 1;
+  c.provider = SHERPA_ONNX_OR(config->provider, "cpu");
+  c.debug = config->debug != 0;
+
+  if (c.config_path.empty() || !c.Validate()) {
+    SHERPA_ONNX_LOGE("Errors in OfflinePresentationConfig");
+    return nullptr;
+  }
+
+  auto *pres = new SherpaOnnxOfflinePresentation;
+  try {
+    pres->impl = std::make_unique<sherpa_onnx::OfflinePresentation>(c);
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("Failed to create OfflinePresentation: %s", e.what());
+    delete pres;
+    return nullptr;
+  }
+  return pres;
+}
+
+void SherpaOnnxDestroyOfflinePresentation(
+    const SherpaOnnxOfflinePresentation *pres) {
+  if (!pres) return;
+  delete pres;
+}
+
+const char *SherpaOnnxOfflinePresentationPresent(
+    const SherpaOnnxOfflinePresentation *pres, const char *text) {
+  if (!pres || !text) return nullptr;
+  try {
+    std::string out = pres->impl->Present(text);
+    return CopyString(out);
+  } catch (const std::exception &e) {
+    SHERPA_ONNX_LOGE("OfflinePresentation::Present failed: %s", e.what());
+    return nullptr;
+  }
+}
+
+void SherpaOnnxOfflinePresentationFreeText(const char *text) {
   if (!text) return;
   delete[] text;
 }

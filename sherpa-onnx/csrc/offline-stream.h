@@ -24,6 +24,10 @@ struct OfflineRecognitionResult {
   // For Chinese, it consists of Chinese words without spaces.
   std::string text;
 
+  // Optional presentation-restored transcript (casing, punctuation, display
+  // spelling), populated when OfflineRecognizerConfig::presentation is enabled.
+  std::string display_text;
+
   // Decoded results at the token level.
   // For instance, for BPE-based models it consists of a list of BPE tokens.
   std::vector<std::string> tokens;

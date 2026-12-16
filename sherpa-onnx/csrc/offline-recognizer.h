@@ -14,6 +14,7 @@
 #include "sherpa-onnx/csrc/offline-ctc-fst-decoder-config.h"
 #include "sherpa-onnx/csrc/offline-lm-config.h"
 #include "sherpa-onnx/csrc/offline-model-config.h"
+#include "sherpa-onnx/csrc/offline-presentation.h"
 #include "sherpa-onnx/csrc/offline-stream.h"
 #include "sherpa-onnx/csrc/offline-transducer-model-config.h"
 #include "sherpa-onnx/csrc/parse-options.h"
@@ -42,6 +43,7 @@ struct OfflineRecognizerConfig {
   // If there are multiple FST archives, they are applied from left to right.
   std::string rule_fars;
   HomophoneReplacerConfig hr;
+  OfflinePresentationConfig presentation;
 
   // only greedy_search is implemented
   // TODO(fangjun): Implement modified_beam_search
@@ -133,6 +135,7 @@ class OfflineRecognizer {
 
  private:
   std::unique_ptr<OfflineRecognizerImpl> impl_;
+  std::unique_ptr<OfflinePresentation> presentation_;
 };
 
 }  // namespace sherpa_onnx
