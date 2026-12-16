@@ -64,7 +64,7 @@ jobs:
         run: |
           cd build
           ctest --output-on-failure --no-tests=error \
-            -R 'scorer|prefix|trie|inflight|option'
+            -R 'scorer|prefix|trie|inflight|option|presentation|unigram-tokenizer'
 
       - name: Cache the pinned public models
         uses: actions/cache@v4
@@ -81,3 +81,10 @@ jobs:
         shell: bash
         run: |
           python3 repro/check_parallel.py --build-dir build
+
+      - name: Offline presentation CLI (standalone and integrated)
+        shell: bash
+        run: |
+          export PATH=$PWD/build/bin:$PATH
+          bash .github/scripts/test-offline-presentation.sh \
+            ~/.cache/sherpa-onnx-fusion-repro/zipformer-ctc-en/sherpa-onnx-zipformer-ctc-en-2023-10-02

@@ -377,6 +377,7 @@ mod serde_tests {
             OfflineNemoEncDecCtcModelConfig,
             OfflineOmnilingualAsrCtcModelConfig,
             OfflineParaformerModelConfig,
+            OfflinePresentationConfig,
             OfflinePunctuationConfig,
             OfflinePunctuationModelConfig,
             OfflineQwen3ASRModelConfig,

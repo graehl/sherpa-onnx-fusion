@@ -17,10 +17,11 @@
 //! ```
 
 use crate::utils::to_c_ptr;
+use serde::{Deserialize, Serialize};
 use sherpa_onnx_sys as sys;
 use std::ffi::CString;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 /// One scorer, such as a language model, fused into `prefix_beam_search`.
 ///
 /// [`Default`] gives the real defaults, and every numeric field is passed
@@ -84,7 +85,7 @@ impl ScorerConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 /// Scorers and search settings for `prefix_beam_search`.
 ///
 /// The default searches with no scorer. Every numeric field, here and in
